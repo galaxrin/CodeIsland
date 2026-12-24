@@ -31,10 +31,13 @@ final class MiMoStoreEventFeed {
     @ObservationIgnored private var inFlight = false
     /// Sessions whose desktop-api status was last seen waiting / clear.
     @ObservationIgnored private var waiting: [String: Bool] = [:]
+    /// Last time the desktop L1 API was asked. Approvals do not need a
+    /// sub-second answer, and every ask is a loopback round-trip.
+    @ObservationIgnored private var lastWaitingAt = Date.distantPast
 
-    /// Poll interval. Fast enough for the status chip, cheap enough for a
-    /// 2.5 GB database with a time cursor.
-    private let interval: TimeInterval = 2.0
+    /// Poll interval. 4s is enough for the status chip; a 2.5 GB store read
+    /// on the main actor at 2s was dropping frames.
+    private let interval: TimeInterval = 4.0
 
     func start() {
         stop()
@@ -45,7 +48,7 @@ final class MiMoStoreEventFeed {
             messagesTime: Int64(Date().timeIntervalSince1970 * 1000) - 15_000
         )
         let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            self?.poll()
         }
         timer.tolerance = 0.5
         self.timer = timer
@@ -58,27 +61,40 @@ final class MiMoStoreEventFeed {
     }
 
     /// Read the newest rows once and emit a hook for each unseen one.
+    /// The SQLite read runs off the main actor — it is a multi-GB file and
+    /// this timer fires while the notch is animating.
     func poll(dbPath: String = OpenCodeDiscovery.mimoDatabasePath()) {
         guard !inFlight else { return }
         inFlight = true
-        defer { inFlight = false }
-        let batch = Self.readNew(dbPath: dbPath, cursor: cursor)
-        cursor = batch.cursor
-        batchSessionIds = batch.hooks.compactMap { $0["session_id"] as? String }
-            .compactMap { $0.hasPrefix("mimo-") ? String($0.dropFirst(5)) : $0 }
-        for event in batch.hooks {
-            if let hook = HookEvent(json: event) {
-                onEvent?(hook)
+        let cursor = self.cursor
+        Task.detached(priority: .utility) { [weak self] in
+            let batch = Self.readNew(dbPath: dbPath, cursor: cursor)
+            await MainActor.run {
+                guard let self else { return }
+                self.inFlight = false
+                self.cursor = batch.cursor
+                self.batchSessionIds = batch.hooks.compactMap { $0["session_id"] as? String }
+                    .compactMap { $0.hasPrefix("mimo-") ? String($0.dropFirst(5)) : $0 }
+                for event in batch.hooks {
+                    if let hook = HookEvent(json: event) {
+                        self.onEvent?(hook)
+                    }
+                }
+                // Desktop L1 API is the only external view of pending approvals.
+                if !batch.hooks.isEmpty {
+                    self.pollWaiting()
+                }
             }
         }
-        // Desktop L1 API is the only external view of pending approvals.
-        pollWaiting()
     }
 
     /// Flip cards to `.waitingApproval` / `.waitingQuestion` while the
     /// desktop API reports a pending interaction, and clear them when it
     /// does not. One request per recently-touched session, at most.
     private func pollWaiting() {
+        // Approvals do not need sub-second latency; one ask per 10s.
+        guard Date().timeIntervalSince(lastWaitingAt) >= 10 else { return }
+        lastWaitingAt = Date()
         guard let cred = MiMoDesktopCredentials.load() else { return }
         // Only ask about sessions the store just moved — everything idle is
         // not worth a loopback round-trip.
@@ -111,7 +127,7 @@ final class MiMoStoreEventFeed {
     @ObservationIgnored private var batchSessionIds: [String] = []
 
     /// New user messages and tool parts past `cursor`, oldest first.
-    static func readNew(
+    nonisolated static func readNew(
         dbPath: String,
         cursor: Cursor,
         limit: Int = 100

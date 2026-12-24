@@ -22,6 +22,16 @@ class SettingsWindowController {
         // Use the actual bundle app icon so Dock matches the packaged asset catalog icon.
         NSApp.applicationIconImage = Self.bundleAppIcon()
 
+        // Sweep any stray settings window (the old SwiftUI Settings scene, or
+        // a second copy from a race) so only ours stays.
+        for other in NSApp.windows where other !== window {
+            let title = other.title
+            if title.contains("Settings") || title.contains("设置")
+                || title.contains("設定") || title.contains("Einstellungen") {
+                other.close()
+            }
+        }
+
         if let window = window {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)

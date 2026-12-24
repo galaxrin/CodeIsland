@@ -6,13 +6,15 @@ struct CodeIslandApp: App {
     @ObservedObject private var l10n = L10n.shared
 
     var body: some Scene {
-        Settings {
+        // No `Settings` scene: SwiftUI synthesises a window for it, and the
+        // empty one pops up next to the real settings window the moment the
+        // app flips to .regular. A placeholder WindowGroup keeps the App
+        // valid (commands still attach) without that second window.
+        WindowGroup(id: "placeholder") {
             EmptyView()
         }
+        .windowResizability(.contentSize)
         .commands {
-            // The real settings are SettingsWindowController's window. While it
-            // is open the app is a regular app with a menu bar, and the generated
-            // "Settings…" (⌘,) would open this empty scene as a blank window.
             CommandGroup(replacing: .appSettings) {
                 Button(l10n["settings_ellipsis"]) {
                     SettingsWindowController.shared.show()
