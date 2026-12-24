@@ -425,6 +425,10 @@ final class AppState {
     let claudeQuota = ClaudeQuotaMonitor()
     /// MiMo platform quota (balance + Token Plan) via MiMo Desktop cookies — opt-in, network.
     let mimoQuota = MiMoQuotaMonitor()
+    /// MiMo Code's store, watched and replayed as hook events — the desktop
+    /// engine loads no plugins, so this is MiMo's live status path (same
+    /// reducer as Claude's and Codex's hooks).
+    let mimoStoreFeed = MiMoStoreEventFeed()
     /// Process-wide, not per-instance: the scan reads one shared history
     /// (`~/.claude`), so two concurrent runs are always duplicate work. Production
     /// has a single AppState and never noticed, but anything constructing several —
@@ -729,6 +733,11 @@ final class AppState {
     /// How long a native app's card is quiet before its transcript is read
     /// for the turn's end.
     nonisolated static let nativeTurnReadDelay: TimeInterval = 3
+    /// How many idle cards of a running desktop app stay on screen. The app
+    /// can hold hundreds of conversations; only the newest ones earn a card.
+    nonisolated static let nativeIdleKeep = 8
+    /// How long an idle desktop card lives while its app is still open.
+    nonisolated static let nativeIdleMaxAge: TimeInterval = 3 * 3600
 
     /// The native apps whose quiet card settles idle after 30 s: those mapped
     /// up to 1.0.42, which keep the behaviour they had. A native app writes
@@ -942,8 +951,21 @@ final class AppState {
         discovery.pollCodexDesktopIfDue(now: Date(), runningBundleIdentifiers: runningBundleIds)
 
         // 4. Remove idle sessions past timeout (user setting, or 10 min default for no-monitor sessions)
+        //    Native-app cards whose app is open skip the short timer — the store
+        //    backfill would only re-add them, flapping the card count. They are
+        //    still bounded: the desktop holds hundreds of conversations, so only
+        //    the newest few stay and anything idle past `nativeIdleMaxAge` goes.
+        //    A next turn brings one straight back.
         let userTimeout = SettingsManager.shared.sessionTimeout
+        let runningForIdle = runningBundleIds()
+        var liveNativeIdle: [(key: String, at: Date)] = []
         for (key, session) in sessions where session.status == .idle {
+            if session.isNativeAppMode,
+               let bundleId = session.termBundleId,
+               runningForIdle.contains(bundleId) {
+                liveNativeIdle.append((key, session.lastActivity))
+                continue
+            }
             let idleMinutes = Int(-session.lastActivity.timeIntervalSinceNow / 60)
             if Self.isStaleIdleSession(
                 idleMinutes: idleMinutes,
@@ -951,6 +973,14 @@ final class AppState {
                 hasMonitor: processMonitor.isWatching(key),
                 hermesChatElsewhere: session.hermesChatElsewhere
             ) {
+                removeSession(key)
+            }
+        }
+        liveNativeIdle.sort { $0.at > $1.at }
+        for (key, at) in liveNativeIdle {
+            let pastAge = -at.timeIntervalSinceNow > Self.nativeIdleMaxAge
+            let pastCount = liveNativeIdle.firstIndex(where: { $0.key == key }).map { $0 >= Self.nativeIdleKeep } ?? false
+            if pastAge || pastCount {
                 removeSession(key)
             }
         }
@@ -4043,6 +4073,8 @@ final class AppState {
         // then watch all known session-store roots so discovery keeps working when
         // hooks are missed.
         discovery.start()
+        mimoStoreFeed.onEvent = { [weak self] event in self?.handleEvent(event, notify: true) }
+        mimoStoreFeed.start()
     }
 
     /// Re-arm discovery after the watched roots changed — an extra config dir

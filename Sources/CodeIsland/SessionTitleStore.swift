@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import CodeIslandCore
 
 struct ResolvedSessionTitle: Sendable, Equatable {
@@ -9,7 +10,7 @@ struct ResolvedSessionTitle: Sendable, Equatable {
 enum SessionTitleStore {
     static func supports(provider: String) -> Bool {
         switch provider {
-        case "codex", "claude":
+        case "codex", "claude", "mimo", "opencode":
             return true
         default:
             return false
@@ -36,8 +37,45 @@ enum SessionTitleStore {
                 return ResolvedSessionTitle(title: title, source: .claudeDesktopTitle)
             }
             return claudeTitle(sessionId: sessionId, cwd: cwd, transcriptPath: transcriptPath)
+        case "mimo", "opencode":
+            guard let title = sessionStoreTitle(sessionId: sessionId, provider: provider) else { return nil }
+            return ResolvedSessionTitle(title: title, source: .sessionStoreTitle)
         default:
             return nil
+        }
+    }
+
+    /// The session row's `title` in MiMo Code's / OpenCode's SQLite store.
+    /// Cards are keyed `mimo-<store id>` / `opencode-<id>`; the plugin also
+    /// passes the bare store id.
+    static func sessionStoreTitle(
+        sessionId: String,
+        provider: String,
+        dbPath: String? = nil
+    ) -> String? {
+        let storeId: String
+        if sessionId.hasPrefix("mimo-") {
+            storeId = String(sessionId.dropFirst("mimo-".count))
+        } else if sessionId.hasPrefix("opencode-") {
+            storeId = String(sessionId.dropFirst("opencode-".count))
+        } else {
+            storeId = sessionId
+        }
+        guard !storeId.isEmpty else { return nil }
+        let path = dbPath ?? (provider == "mimo"
+            ? OpenCodeDiscovery.mimoDatabasePath()
+            : OpenCodeDiscovery.openCodeDatabasePath())
+        return SQLiteReader.withSQLiteDatabase(at: path) { db in
+            guard let statement = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: "SELECT title FROM session WHERE id = ? LIMIT 1;"
+            ) else { return nil }
+            defer { sqlite3_finalize(statement) }
+            SQLiteReader.bindSQLiteText(storeId, to: statement, index: 1)
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let title = SQLiteReader.sqliteColumnString(statement, index: 0) else { return nil }
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
         }
     }
 

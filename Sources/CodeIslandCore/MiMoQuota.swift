@@ -89,8 +89,8 @@ public struct MiMoQuotaSnapshot: Equatable, Sendable {
             giftBalance: number(bData["giftBalance"]) ?? 0,
             frozenBalance: number(bData["frozenBalance"]) ?? 0,
             currency: currency,
-            monthPercent: percent100(monthItem["percent"]) ?? usedRatio(monthItem),
-            planPercent: percent100(planItem["percent"]) ?? usedRatio(planItem),
+            monthPercent: usagePercent(monthItem),
+            planPercent: usagePercent(planItem),
             monthUsed: number(monthItem["used"]) ?? 0,
             monthLimit: number(monthItem["limit"]) ?? 0,
             planUsed: number(planItem["used"]) ?? 0,
@@ -104,6 +104,12 @@ public struct MiMoQuotaSnapshot: Equatable, Sendable {
     /// The hero number the collapsed chip shows: plan-total usage.
     public var chipPercent: Double { planPercent }
 
+    /// Token Plan percents keep two decimals ("8.57%") — the platform reports
+    /// 0…1 fractions where the third digit is real usage, not noise.
+    public static func percentText(_ value: Double) -> String {
+        String(format: "%.2f%%", value)
+    }
+
     /// "¥0.19" / "USD 12.00".
     public func moneyText(_ value: Double? = nil) -> String {
         let v = value ?? balance
@@ -111,15 +117,15 @@ public struct MiMoQuotaSnapshot: Equatable, Sendable {
         return prefix + Self.formatMoney(v)
     }
 
-    /// Footer: "¥0.19 · Standard 8% · 本月 7.9%".
+    /// Footer: "¥0.19 · Standard 8.57% · 本月 7.86%".
     public func summaryLine(l10nMonth: String) -> String {
         var parts = [moneyText()]
         if let planName, !planName.isEmpty {
-            parts.append("\(planName) \(ClaudeQuotaFormat.percent(planPercent))")
+            parts.append("\(planName) \(Self.percentText(planPercent))")
         } else {
-            parts.append(ClaudeQuotaFormat.percent(planPercent))
+            parts.append(Self.percentText(planPercent))
         }
-        parts.append("\(l10nMonth) \(ClaudeQuotaFormat.percent(monthPercent))")
+        parts.append("\(l10nMonth) \(Self.percentText(monthPercent))")
         return parts.joined(separator: " · ")
     }
 
@@ -129,8 +135,8 @@ public struct MiMoQuotaSnapshot: Equatable, Sendable {
         var lines = [
             "MiMo",
             "  \(cur)\(Self.formatMoney(balance))  cash \(cur)\(Self.formatMoney(cashBalance))  gift \(cur)\(Self.formatMoney(giftBalance))",
-            "  plan \(ClaudeQuotaFormat.percent(planPercent))  \(Self.formatTokens(planUsed)) / \(Self.formatTokens(planLimit))",
-            "  month \(ClaudeQuotaFormat.percent(monthPercent))  \(Self.formatTokens(monthUsed)) / \(Self.formatTokens(monthLimit))",
+            "  plan \(Self.percentText(planPercent))  \(Self.formatTokens(planUsed)) / \(Self.formatTokens(planLimit))",
+            "  month \(Self.percentText(monthPercent))  \(Self.formatTokens(monthUsed)) / \(Self.formatTokens(monthLimit))",
         ]
         if let planName, !planName.isEmpty {
             lines.insert("  \(planName)", at: 1)
@@ -163,11 +169,14 @@ public struct MiMoQuotaSnapshot: Equatable, Sendable {
         return x <= 1 ? x * 100 : x
     }
 
-    private static func usedRatio(_ item: [String: Any]) -> Double {
+    /// Prefer `used / limit`: the API's `percent` field is rounded to a whole
+    /// percent (0.08 for 7.86%), so it is only a fallback when there is no
+    /// usable ratio.
+    private static func usagePercent(_ item: [String: Any]) -> Double {
         let used = number(item["used"]) ?? 0
         let limit = number(item["limit"]) ?? 0
-        guard limit > 0 else { return 0 }
-        return min(100, 100 * used / limit)
+        if limit > 0 { return min(100, 100 * used / limit) }
+        return percent100(item["percent"]) ?? 0
     }
 
     private static func number(_ any: Any?) -> Double? {

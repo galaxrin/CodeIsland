@@ -26,9 +26,10 @@ final class MiMoQuotaTests: XCTestCase {
         XCTAssertEqual(snap.giftBalance, 0.19, accuracy: 0.001)
         XCTAssertEqual(snap.cashBalance, 0, accuracy: 0.001)
         XCTAssertEqual(snap.currency, "CNY")
-        // 0.0786 → 7.86%, 0.08 → 8%.
+        // used/limit is exact; the API's percent field is rounded to a whole
+        // percent (0.08). Both windows share used/limit in this fixture.
         XCTAssertEqual(snap.monthPercent, 7.86, accuracy: 0.01)
-        XCTAssertEqual(snap.planPercent, 8, accuracy: 0.01)
+        XCTAssertEqual(snap.planPercent, 7.86, accuracy: 0.01)
         XCTAssertEqual(snap.monthUsed, 864_326_008, accuracy: 1)
         XCTAssertEqual(snap.monthLimit, 11_000_000_000, accuracy: 1)
         XCTAssertEqual(snap.planName, "Standard")
@@ -40,17 +41,21 @@ final class MiMoQuotaTests: XCTestCase {
             balance: Self.balance, usage: Self.usage, detail: Self.detail
         )
         XCTAssertEqual(snap.moneyText(), "¥0.19")
+        // Token Plan percents keep two decimals, computed from used/limit.
+        XCTAssertEqual(MiMoQuotaSnapshot.percentText(snap.planPercent), "7.86%")
+        XCTAssertEqual(MiMoQuotaSnapshot.percentText(snap.monthPercent), "7.86%")
         let line = snap.summaryLine(l10nMonth: "本月")
         XCTAssertTrue(line.contains("¥0.19"))
-        XCTAssertTrue(line.contains("Standard 8%"))
-        XCTAssertTrue(line.contains("本月 8%"))
+        XCTAssertTrue(line.contains("Standard 7.86%"))
+        XCTAssertTrue(line.contains("本月 7.86%"))
     }
 
     func testPercent100AcceptsHundredScale() throws {
-        // Some callers report 0…100 already.
+        // No used/limit here — the percent field is the only source, and it
+        // may already be 0…100.
         let usage = """
-        {"monthUsage":{"percent":42,"items":[{"used":1,"limit":100}]},
-         "usage":{"percent":55,"items":[{"used":1,"limit":100}]}}
+        {"monthUsage":{"percent":42},
+         "usage":{"percent":55}}
         """.data(using: .utf8)!
         let snap = try MiMoQuotaSnapshot.parse(
             balance: Data(#"{"balance":"1.00","currency":"CNY"}"#.utf8),
@@ -59,6 +64,23 @@ final class MiMoQuotaTests: XCTestCase {
         )
         XCTAssertEqual(snap.monthPercent, 42, accuracy: 0.01)
         XCTAssertEqual(snap.planPercent, 55, accuracy: 0.01)
+    }
+
+    func testUsedLimitBeatsRoundedPercentField() throws {
+        // The API rounds `percent` to a whole percent; used/limit keeps the
+        // real share (10.88%, not 11%).
+        let usage = """
+        {"monthUsage":{"percent":0.11,"items":[{"used":1088,"limit":10000,"percent":0.11}]},
+         "usage":{"percent":0.11,"items":[{"used":1088,"limit":10000,"percent":0.11}]}}
+        """.data(using: .utf8)!
+        let snap = try MiMoQuotaSnapshot.parse(
+            balance: Data(#"{"balance":"0"}"#.utf8),
+            usage: usage,
+            detail: nil
+        )
+        XCTAssertEqual(snap.monthPercent, 10.88, accuracy: 0.001)
+        XCTAssertEqual(snap.planPercent, 10.88, accuracy: 0.001)
+        XCTAssertEqual(MiMoQuotaSnapshot.percentText(snap.planPercent), "10.88%")
     }
 
     func testUsedRatioFallbackWhenNoPercent() throws {

@@ -6,6 +6,9 @@ public enum SessionTitleSource: String, Sendable, Codable {
     case claudeAiTitle
     /// The Claude desktop app's Code tab title for the session.
     case claudeDesktopTitle
+    /// Title in the agent's own session store (MiMo Code's / OpenCode's
+    /// `session.title`).
+    case sessionStoreTitle
 }
 
 public struct SessionSnapshot: Equatable, Sendable {

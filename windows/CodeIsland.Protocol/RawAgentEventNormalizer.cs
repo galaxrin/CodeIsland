@@ -57,6 +57,7 @@ public static class RawAgentEventNormalizer
         "cursor" => AgentKind.Cursor, "copilot" => AgentKind.Copilot, "trae" => AgentKind.Trae,
         "qoder" => AgentKind.Qoder, "factory" or "droid" => AgentKind.Factory,
         "codebuddy" => AgentKind.CodeBuddy, "opencode" => AgentKind.OpenCode, "kimi" => AgentKind.Kimi,
+        "mimo" or "mimocode" or "mimo-cli" or "mimo-desktop" => AgentKind.MiMo,
         "cline" => AgentKind.Cline, "pi" => AgentKind.Pi, _ => AgentKind.Unknown
     };
 

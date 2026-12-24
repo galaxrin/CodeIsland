@@ -1,5 +1,6 @@
 import XCTest
 import SQLite3
+import CodeIslandCore
 @testable import CodeIsland
 
 /// MiMo Code keeps OpenCode's SQLite layout (`session` / `message` / `part`)
@@ -21,6 +22,9 @@ final class MiMoSessionStoreTests: XCTestCase {
             CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
                                   time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
                                   data TEXT NOT NULL);
+            CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL, session_id TEXT NOT NULL,
+                               time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+                               data TEXT NOT NULL);
             INSERT INTO session VALUES ('ses_root', NULL, '/Users/u/proj', 1000, 2000, NULL);
             INSERT INTO session VALUES ('ses_child', 'ses_root', '/Users/u/proj', 1500, 3000, NULL);
             INSERT INTO session VALUES ('ses_other', NULL, '/Users/u/proj', 1200, 1900, NULL);
@@ -74,5 +78,52 @@ final class MiMoSessionStoreTests: XCTestCase {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         XCTAssertEqual(OpenCodeDiscovery.mimoDatabasePath(), home + "/.local/share/mimocode/mimocode.db")
         XCTAssertEqual(OpenCodeDiscovery.openCodeDatabasePath(), home + "/.local/share/opencode/opencode.db")
+    }
+
+    /// A desktop card settles from "working" to idle on the newest assistant
+    /// message's timestamp — a user message is a new turn, not a finished one.
+    func testFinishedTurnIsTheNewestAssistantMessage() {
+        var session = SessionSnapshot()
+        session.source = "mimo"
+        let finished = OpenCodeDiscovery.mimoLatestFinishedTurnTimestamp(
+            sessionId: "mimo-ses_root", session: session, dbPath: dbPath
+        )
+        XCTAssertEqual(finished, Date(timeIntervalSince1970: 2))
+    }
+
+    /// The desktop engine loads no plugins, so status comes from `part` rows:
+    /// a tool still running is work, a closing `step-finish` is done.
+    func testStatusIsInferredFromPartRows() throws {
+        func readStatus() -> AgentStatus? {
+            SQLiteReader.withSQLiteDatabase(at: dbPath) { db in
+                OpenCodeDiscovery.mimoStatus(in: db, sessionId: "ses_root", now: Date())
+            }
+        }
+        // Fixture has no parts yet — messages alone read as idle.
+        XCTAssertEqual(readStatus(), .idle)
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let insert = """
+            INSERT INTO part VALUES ('p1', 'msg_root', 'ses_root', 1000, 1000,
+                '{"type":"tool","execution":"started","tool":"bash","state":{"status":"running"}}');
+            """
+        XCTAssertEqual(sqlite3_exec(db, insert, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(readStatus(), .running)
+
+        // A later step-finish does not hide a still-running tool.
+        let finish = """
+            INSERT INTO part VALUES ('p2', 'msg_root', 'ses_root', 2000, 2000, '{"type":"step-finish"}');
+            """
+        XCTAssertEqual(sqlite3_exec(db, finish, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(readStatus(), .running)
+
+        let complete = """
+            UPDATE part SET data = '{"type":"tool","execution":"started","tool":"bash","state":{"status":"completed"}}'
+            WHERE id = 'p1';
+            """
+        XCTAssertEqual(sqlite3_exec(db, complete, nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(readStatus(), .idle)
     }
 }

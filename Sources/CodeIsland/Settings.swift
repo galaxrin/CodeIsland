@@ -210,7 +210,7 @@ struct SettingsDefaults {
     static let hapticOnHover = false
     static let hapticIntensity = 1          // 1=light
     static let hoverExpandDelay = NotchHoverInteraction.expandDelay
-    static let showProjectName = true
+    static let showProjectName = false
     static let autoExpandOnQuestion = true
     static let sessionTimeout = 30
     static let keepAwakeMode = KeepAwakeMode.off.rawValue

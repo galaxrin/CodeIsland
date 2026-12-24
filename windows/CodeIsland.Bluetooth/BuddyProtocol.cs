@@ -69,7 +69,7 @@ public static class BuddyProtocol
     {
         AgentKind.Claude => 0, AgentKind.Codex => 1, AgentKind.Gemini => 2, AgentKind.Cursor => 3,
         AgentKind.Copilot => 4, AgentKind.Trae => 5, AgentKind.Qoder => 6, AgentKind.Factory => 7,
-        AgentKind.CodeBuddy => 8, AgentKind.OpenCode => 10, AgentKind.Kimi => 15,
+        AgentKind.CodeBuddy => 8, AgentKind.OpenCode => 10, AgentKind.MiMo => 16, AgentKind.Kimi => 15,
         _ => throw new ArgumentOutOfRangeException(nameof(agent), agent, "Agent has no Buddy mascot slot.")
     };
 

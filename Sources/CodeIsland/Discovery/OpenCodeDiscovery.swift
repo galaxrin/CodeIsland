@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SQLite3
 import CodeIslandCore
@@ -54,13 +55,176 @@ enum OpenCodeDiscovery {
     /// Keyed `mimo-<id>`, the id the plugin reports, so a session found here
     /// and the plugin's events for it land on one card.
     static func findActiveMimoSessions(candidatePids: [pid_t]? = nil) -> [DiscoveredSession] {
-        findActiveOpenCodeStoreSessions(
+        var sessions = findActiveOpenCodeStoreSessions(
             pids: AgentProcessFinder.findMimoPids(candidatePids: candidatePids),
             dbPath: mimoDatabasePath(),
             source: "mimo",
             sessionIdPrefix: "mimo-",
             rootSessionsOnly: true
         )
+        sessions.append(contentsOf: findDesktopMimoSessions())
+        return sessions
+    }
+
+    /// Recent root sessions for the Xiaomi MiMo desktop app. Its engine runs
+    /// in the app's own main process (cwd `/`), so the PID+cwd scan can never
+    /// match one — without this, a desktop restart (or CodeIsland starting
+    /// after conversations exist) leaves the island empty until the plugin's
+    /// next event. Same card keys as the plugin (`mimo-<store id>`).
+    static func findDesktopMimoSessions(
+        lookback: TimeInterval = 2 * 3600,
+        limit: Int = 12,
+        now: Date = Date()
+    ) -> [DiscoveredSession] {
+        guard let bundleId = runningMimoDesktopBundleId() else { return [] }
+        let minUpdatedAtMs = Int64((now.timeIntervalSince1970 - lookback) * 1000)
+        return SQLiteReader.withSQLiteDatabase(at: mimoDatabasePath()) { db in
+            guard let statement = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: """
+                    SELECT id, directory, time_updated
+                    FROM session
+                    WHERE time_archived IS NULL
+                      AND (parent_id IS NULL OR parent_id = '')
+                      AND time_updated >= ?
+                    ORDER BY time_updated DESC
+                    LIMIT \(max(1, limit));
+                    """
+            ) else { return nil }
+            defer { sqlite3_finalize(statement) }
+            sqlite3_bind_int64(statement, 1, minUpdatedAtMs)
+            var results: [DiscoveredSession] = []
+            while sqlite3_step(statement) == SQLITE_ROW {
+                guard let id = SQLiteReader.sqliteColumnString(statement, index: 0),
+                      let cwd = SQLiteReader.sqliteColumnString(statement, index: 1),
+                      !cwd.isEmpty else { continue }
+                let updatedAtMs = sqlite3_column_int64(statement, 2)
+                let (model, messages) = readRecentFromOpenCodeSession(db: db, sessionId: id)
+                // A turn writes parts long after the session row is touched:
+                // the newest of the two is what status must key off.
+                let partMs = latestPartTimeMs(db: db, sessionId: id)
+                let modifiedAt = Date(timeIntervalSince1970: TimeInterval(max(updatedAtMs, partMs)) / 1000)
+                results.append(DiscoveredSession(
+                    sessionId: "mimo-" + id,
+                    cwd: cwd,
+                    tty: nil,
+                    model: model,
+                    pid: nil,
+                    modifiedAt: modifiedAt,
+                    recentMessages: messages,
+                    source: "mimo",
+                    status: mimoStatus(in: db, sessionId: id, now: now),
+                    termBundleId: bundleId,
+                    providerSessionId: id
+                ))
+            }
+            return results
+        } ?? []
+    }
+
+    /// Newest `part.time_updated` for a session (ms epoch).
+    private static func latestPartTimeMs(db: OpaquePointer, sessionId: String) -> Int64 {
+        guard let statement = SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: "SELECT time_updated FROM part WHERE session_id = ? ORDER BY time_updated DESC LIMIT 1;"
+        ) else { return 0 }
+        defer { sqlite3_finalize(statement) }
+        SQLiteReader.bindSQLiteText(sessionId, to: statement, index: 1)
+        guard sqlite3_step(statement) == SQLITE_ROW else { return 0 }
+        return sqlite3_column_int64(statement, 0)
+    }
+
+    /// The desktop engine loads no user plugins, so live status is read from
+    /// what the session is writing: a `tool` part still `running` is work, a
+    /// closing `step-finish` is a finished turn, and anything else fresh is
+    /// the model thinking.
+    static func mimoStatus(
+        in db: OpaquePointer,
+        sessionId: String,
+        now: Date = Date(),
+        activeWindow: TimeInterval = 90
+    ) -> AgentStatus? {
+        if let statement = SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: """
+                SELECT 1 FROM part
+                WHERE session_id = ?
+                  AND json_extract(data, '$.type') = 'tool'
+                  AND json_extract(data, '$.execution') = 'started'
+                  AND json_extract(data, '$.state.status') = 'running'
+                LIMIT 1;
+                """
+        ) {
+            defer { sqlite3_finalize(statement) }
+            SQLiteReader.bindSQLiteText(sessionId, to: statement, index: 1)
+            if sqlite3_step(statement) == SQLITE_ROW { return .running }
+        }
+        guard let statement = SQLiteReader.prepareSQLiteStatement(
+            db: db,
+            sql: """
+                SELECT json_extract(data, '$.type'), time_updated
+                FROM part
+                WHERE session_id = ?
+                ORDER BY time_updated DESC
+                LIMIT 1;
+                """
+        ) else { return .idle }
+        defer { sqlite3_finalize(statement) }
+        SQLiteReader.bindSQLiteText(sessionId, to: statement, index: 1)
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let type = SQLiteReader.sqliteColumnString(statement, index: 0) else { return .idle }
+        let updatedAt = Date(timeIntervalSince1970: TimeInterval(sqlite3_column_int64(statement, 1)) / 1000)
+        if type == "step-finish" { return .idle }
+        return -updatedAt.timeIntervalSinceNow <= activeWindow ? .processing : .idle
+    }
+
+    /// The running Xiaomi MiMo desktop edition's bundle id, nil when the app
+    /// is not up.
+    static func runningMimoDesktopBundleId() -> String? {
+        for app in NSWorkspace.shared.runningApplications {
+            guard let id = app.bundleIdentifier,
+                  ConfigInstaller.mimoDesktopBundleIds.contains(id) else { continue }
+            return id
+        }
+        return nil
+    }
+
+    /// When a MiMo session last finished a turn: the newest assistant
+    /// message in the store. Settles a desktop card from "working" to idle
+    /// when the plugin misses the Stop.
+    static func mimoLatestFinishedTurnTimestamp(
+        sessionId: String,
+        session: SessionSnapshot,
+        dbPath: String? = nil
+    ) -> Date? {
+        let storeId: String
+        if let provider = session.providerSessionId?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !provider.isEmpty {
+            storeId = provider
+        } else if sessionId.hasPrefix("mimo-") {
+            storeId = String(sessionId.dropFirst("mimo-".count))
+        } else {
+            storeId = sessionId
+        }
+        guard !storeId.isEmpty else { return nil }
+        return SQLiteReader.withSQLiteDatabase(at: dbPath ?? mimoDatabasePath()) { db in
+            guard let statement = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: """
+                    SELECT time_updated FROM message
+                    WHERE session_id = ?
+                      AND json_extract(data, '$.role') = 'assistant'
+                    ORDER BY time_updated DESC
+                    LIMIT 1;
+                    """
+            ) else { return nil }
+            defer { sqlite3_finalize(statement) }
+            SQLiteReader.bindSQLiteText(storeId, to: statement, index: 1)
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            let ms = sqlite3_column_int64(statement, 0)
+            guard ms > 0 else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
+        }
     }
 
     private static func findActiveOpenCodeStoreSessions(

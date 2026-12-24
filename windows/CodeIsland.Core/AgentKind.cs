@@ -13,6 +13,7 @@ public enum AgentKind
     Factory,
     CodeBuddy,
     OpenCode,
+    MiMo,
     Kimi,
     Cline,
     Pi

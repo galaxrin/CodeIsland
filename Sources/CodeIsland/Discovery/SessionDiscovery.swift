@@ -139,6 +139,8 @@ enum SessionDiscovery {
             return FlatStoreDiscovery.qoderLatestFinishedTurnTimestamp(sessionId: sessionId, session: session)
         case "codebuddy":
             return FlatStoreDiscovery.codeBuddyLatestFinishedTurnTimestamp(sessionId: sessionId, session: session)
+        case "mimo":
+            return OpenCodeDiscovery.mimoLatestFinishedTurnTimestamp(sessionId: sessionId, session: session)
         default:
             return nil
         }

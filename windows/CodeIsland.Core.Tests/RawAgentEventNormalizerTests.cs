@@ -23,4 +23,18 @@ public sealed class RawAgentEventNormalizerTests
         Assert.Equal("opencode-session", agentEvent.SessionId);
         Assert.Equal("bash", agentEvent.ToolName);
     }
+
+    [Theory]
+    [InlineData("mimo")]
+    [InlineData("mimocode")]
+    [InlineData("mimo-desktop")]
+    public void Normalize_MimoSource_MapsToMiMoAgent(string source)
+    {
+        var agentEvent = RawAgentEventNormalizer.Normalize("""
+            {"session_id":"mimo-ses_a","cwd":"C:\\work","tool_name":"bash","message":"running"}
+            """, source, "tool.execute.before");
+
+        Assert.Equal(AgentKind.MiMo, agentEvent.Agent);
+        Assert.Equal("mimo-ses_a", agentEvent.SessionId);
+    }
 }

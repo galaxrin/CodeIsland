@@ -128,6 +128,7 @@ public sealed class AgentGifPathConverter : IValueConverter
             AgentKind.Cursor => "cursor.gif",
             AgentKind.Gemini => "gemini.gif",
             AgentKind.OpenCode => "opencode.gif",
+            AgentKind.MiMo => "opencode.gif",
             AgentKind.Qoder => "qoder.gif",
             _ => null
         };

@@ -3840,7 +3840,7 @@ struct MiMoQuotaChip: View {
                     .rotationEffect(.degrees(-90))
             }
             .frame(width: 9, height: 9)
-            Text(ClaudeQuotaFormat.percent(snapshot.planPercent))
+            Text(MiMoQuotaSnapshot.percentText(snapshot.planPercent))
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(planColor)
         }
@@ -4722,13 +4722,10 @@ struct SessionIdentityLine: View, Equatable {
                 .layoutPriority(1)
             }
 
-            if showsShortId {
-                if headline.trailingSessionLabel != nil {
-                    Text("·")
-                        .font(.system(size: sessionFontSize, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(dividerColor)
-                }
-
+            // The short id only disambiguates when there is no session title
+            // on the line — title-as-headline or title-as-trailing both already
+            // name the card, and `#title · #ab12` is just noise.
+            if showsShortId, headline.trailingSessionLabel == nil, headline.kind != .sessionTitle {
                 Text("#\(shortSessionId(displaySessionId))")
                     .font(.system(size: sessionFontSize, weight: .medium, design: .monospaced))
                     .foregroundStyle(sessionColor.opacity(0.6))
@@ -6131,6 +6128,7 @@ private struct TerminalBadge: View {
         "stepfun": "com.stepfun.stepcode",
         "codex": "com.openai.codex",
         "opencode": "ai.opencode.desktop",
+        "mimo": "com.xiaomi.mimo.desktop",
         "aiwork": "com.alipay.dtcoder.ide",
         "aiwork-cli": "com.alipay.dtcoder.ide",
         "workbuddy": "com.tencent.workbuddy.mac",

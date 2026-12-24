@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 @testable import CodeIsland
 
 final class SessionTitleStoreTests: XCTestCase {
@@ -28,5 +29,54 @@ final class SessionTitleStoreTests: XCTestCase {
         )
 
         XCTAssertNil(title)
+    }
+
+    // MARK: - MiMo Code / OpenCode store titles
+
+    private var dbPath: String!
+
+    override func setUpWithError() throws {
+        dbPath = NSTemporaryDirectory() + "codeisland-title-\(UUID().uuidString).db"
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let schema = """
+            CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+            INSERT INTO session VALUES ('ses_a', 'Fork CodeIsland 适配 mimo desktop');
+            INSERT INTO session VALUES ('ses_blank', '   ');
+            """
+        XCTAssertEqual(sqlite3_exec(db, schema, nil, nil, nil), SQLITE_OK)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(atPath: dbPath)
+    }
+
+    func testMimoStoreTitleStripsTheCardKeyPrefix() {
+        XCTAssertEqual(
+            SessionTitleStore.sessionStoreTitle(
+                sessionId: "mimo-ses_a", provider: "mimo", dbPath: dbPath
+            ),
+            "Fork CodeIsland 适配 mimo desktop"
+        )
+        // The plugin also passes the bare store id.
+        XCTAssertEqual(
+            SessionTitleStore.sessionStoreTitle(
+                sessionId: "ses_a", provider: "mimo", dbPath: dbPath
+            ),
+            "Fork CodeIsland 适配 mimo desktop"
+        )
+    }
+
+    func testMimoStoreTitleIgnoresBlankAndMissingRows() {
+        XCTAssertNil(SessionTitleStore.sessionStoreTitle(sessionId: "mimo-ses_blank", provider: "mimo", dbPath: dbPath))
+        XCTAssertNil(SessionTitleStore.sessionStoreTitle(sessionId: "mimo-ses_missing", provider: "mimo", dbPath: dbPath))
+        XCTAssertNil(SessionTitleStore.sessionStoreTitle(sessionId: "mimo-", provider: "mimo", dbPath: dbPath))
+    }
+
+    func testSupportsMimoAndOpencode() {
+        XCTAssertTrue(SessionTitleStore.supports(provider: "mimo"))
+        XCTAssertTrue(SessionTitleStore.supports(provider: "opencode"))
+        XCTAssertFalse(SessionTitleStore.supports(provider: "gemini"))
     }
 }
