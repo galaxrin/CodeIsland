@@ -3148,7 +3148,8 @@ private struct SessionListView: View, Equatable {
             showCodexLimits: showCodexLimits,
             hasCodexLimits: appState.codexLimits != nil,
             showMiMoQuota: showMiMoQuota,
-            hasMiMoQuota: appState.mimoQuota.snapshot != nil
+            hasMiMoQuota: appState.mimoQuota.snapshot != nil,
+            hasMiMoUsage: UsageFooterText.shownMiMoUsage(appState.mimoUsage, enabled: showUsageStats) != nil
         ).extraHeight
     }
 
@@ -3861,11 +3862,13 @@ struct SessionListFooterContent: Equatable {
     var quotaMessage = false
     /// Codex's limits on a line of their own.
     var codexLimits = false
+    /// One MiMo session's token totals on a line of their own.
+    var mimoUsage = false
     /// MiMo balance + Token Plan on a line of their own.
     var mimoLimits = false
 
     /// Both providers' limits on screen: each line names its provider.
-    var namesProviders: Bool { limits && (codexLimits || mimoLimits) }
+    var namesProviders: Bool { limits && (codexLimits || mimoLimits || mimoUsage) }
 
     /// With plan limits on and fetched, they lead and the tokens fold into
     /// their line; otherwise (setting off, first fetch pending or failed) the
@@ -3880,18 +3883,20 @@ struct SessionListFooterContent: Equatable {
         showCodexLimits: Bool = false,
         hasCodexLimits: Bool = false,
         showMiMoQuota: Bool = false,
-        hasMiMoQuota: Bool = false
+        hasMiMoQuota: Bool = false,
+        hasMiMoUsage: Bool = false
     ) -> Self {
         var content = showClaudeQuota && hasSnapshot
             ? Self(limits: true)
             : Self(tokens: hasUsage, quotaMessage: showClaudeQuota && hasError)
         content.codexLimits = showCodexLimits && hasCodexLimits
         content.mimoLimits = showMiMoQuota && hasMiMoQuota
+        content.mimoUsage = hasMiMoUsage
         return content
     }
 
     /// Whether any line shows above Codex's.
-    var hasLineAboveCodex: Bool { limits || tokens || quotaMessage }
+    var hasLineAboveCodex: Bool { limits || tokens || quotaMessage || mimoUsage }
 
     /// The Codex line's height under another footer line (its 10pt text and
     /// padding, less the 7pt the line above gives up).
@@ -3906,6 +3911,7 @@ struct SessionListFooterContent: Equatable {
         if limits || tokens || quotaMessage { lines += 1 }
         if codexLimits { lines += 1 }
         if mimoLimits { lines += 1 }
+        if mimoUsage { lines += 1 }
         return CGFloat(max(0, lines - 1)) * Self.stackedCodexLineHeight
     }
 }
@@ -3920,6 +3926,13 @@ enum UsageFooterText {
     /// Token usage worth a footer: the setting is on and there is some.
     static func shownUsage(_ usage: ClaudeUsageScanner.Snapshot?, enabled: Bool) -> ClaudeUsageScanner.Snapshot? {
         guard enabled, let usage, !(usage.last5h.isEmpty && usage.today.isEmpty) else { return nil }
+        return usage
+    }
+
+    /// A MiMo session's totals worth a footer: the setting is on and the
+    /// store read found some.
+    static func shownMiMoUsage(_ usage: MiMoUsage?, enabled: Bool) -> MiMoUsage? {
+        guard enabled, let usage, !usage.isEmpty else { return nil }
         return usage
     }
 
@@ -4037,6 +4050,7 @@ private struct SessionListFooter: View {
         let error = appState.claudeQuota.lastError
         let codex = appState.codexLimits
         let mimo = appState.mimoQuota.snapshot
+        let mimoUsage = UsageFooterText.shownMiMoUsage(appState.mimoUsage, enabled: showUsageStats)
         let content = SessionListFooterContent.resolve(
             showClaudeQuota: showClaudeQuota,
             hasSnapshot: snapshot != nil,
@@ -4045,13 +4059,14 @@ private struct SessionListFooter: View {
             showCodexLimits: showCodexLimits,
             hasCodexLimits: codex != nil,
             showMiMoQuota: showMiMoQuota,
-            hasMiMoQuota: mimo != nil
+            hasMiMoQuota: mimo != nil,
+            hasMiMoUsage: mimoUsage != nil
         )
         if content.limits, let snapshot {
             QuotaFooterLine(
                 snapshot: snapshot, error: error, usage: usage,
                 title: content.namesProviders ? "Claude" : nil,
-                followedByLine: content.codexLimits || content.mimoLimits
+                followedByLine: content.codexLimits || content.mimoLimits || content.mimoUsage
             )
         }
         if content.tokens, let usage {
@@ -4059,6 +4074,13 @@ private struct SessionListFooter: View {
         }
         if content.quotaMessage, let error {
             QuotaFooterMessage(error: error)
+        }
+        if content.mimoUsage, let mimoUsage {
+            MiMoUsageFooterLine(
+                usage: mimoUsage,
+                followsLine: content.limits || content.tokens || content.quotaMessage,
+                followedByLine: content.codexLimits || content.mimoLimits
+            )
         }
         if content.codexLimits, let codex {
             CodexLimitsFooterLine(
@@ -4071,7 +4093,8 @@ private struct SessionListFooter: View {
             MiMoQuotaFooterLine(
                 snapshot: mimo,
                 error: appState.mimoQuota.lastError,
-                followsLine: content.limits || content.tokens || content.quotaMessage || content.codexLimits
+                followsLine: content.limits || content.tokens || content.quotaMessage
+                    || content.codexLimits || content.mimoUsage
             )
         }
     }
@@ -4366,6 +4389,42 @@ private struct UsageFooterLine: View {
                 Text(UsageFooterText.leading(last5h))
             }
         }
+    }
+}
+
+/// One MiMo session's token totals, in words like Claude's line:
+/// "MiMo · 1.2M in · 34K out · ¥0.01". The store rows are the source
+/// (`mimocode.db`), so the numbers are that session's own, not the account's.
+private struct MiMoUsageFooterLine: View {
+    let usage: MiMoUsage
+    /// Another footer line sits above: less space on top.
+    let followsLine: Bool
+    /// Another footer line follows: less space below.
+    let followedByLine: Bool
+    @ObservedObject private var l10n = L10n.shared
+
+    var body: some View {
+        let numbers = usage.numbersLine(l10nInOut: l10n["usage_in_out"])
+        let tooltip = usage.detailText(l10nInOut: l10n["usage_in_out"])
+        HStack(spacing: 5) {
+            Image(systemName: "gauge.with.needle")
+                .font(.system(size: 9, weight: .semibold))
+            Text("MiMo").fontWeight(.semibold)
+            Text("·").foregroundStyle(Palette.ink(0.5))
+            Text(numbers)
+            Spacer(minLength: 8)
+        }
+        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .foregroundStyle(Palette.ink(0.6))
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.horizontal, 14)
+        .padding(.top, followsLine ? 2 : 5)
+        .padding(.bottom, followedByLine ? 2 : 8)
+        .contentShape(Rectangle())
+        .help(tooltip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tooltip)
     }
 }
 

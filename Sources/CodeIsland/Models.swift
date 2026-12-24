@@ -85,6 +85,10 @@ enum QuestionResolution {
     /// string(s); `nil` means the user skipped it. Only the user's answer or
     /// skip calls it: a card the island drops on its own gets no reply.
     case codexAppServer((_ answersByKey: [String: [String]]?) -> Void)
+    /// Shown with nothing waiting for the answer: a question mirrored from
+    /// the MiMo store feed, which the user answers in MiMo Desktop. Answering
+    /// or dropping the card only closes it — no hook socket, no reply.
+    case displayOnly
 
     /// Resume a hook continuation; no-op for app-server resolutions.
     func resumeHook(returning data: Data) {

@@ -126,4 +126,44 @@ final class MiMoSessionStoreTests: XCTestCase {
         XCTAssertEqual(sqlite3_exec(db, complete, nil, nil, nil), SQLITE_OK)
         XCTAssertEqual(readStatus(), .idle)
     }
+
+    /// `session.parent_id` is what ``MimoSubsession`` folds a child's card
+    /// under; a root row has none.
+    func testParentStoreIdComesFromTheSessionRow() {
+        XCTAssertEqual(
+            OpenCodeDiscovery.mimoParentStoreId(of: "ses_child", dbPath: dbPath),
+            "ses_root"
+        )
+        XCTAssertNil(OpenCodeDiscovery.mimoParentStoreId(of: "ses_root", dbPath: dbPath))
+        XCTAssertNil(OpenCodeDiscovery.mimoParentStoreId(of: "ses_missing", dbPath: dbPath))
+    }
+
+    /// The store feed is the desktop's live hook source: a child session's
+    /// user message and parts must never synthesize a top-level card, while
+    /// the cursor still advances past them.
+    @MainActor
+    func testFeedSkipsChildSessionRows() throws {
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let insert = """
+            INSERT INTO message VALUES ('msg_root_user', 'ses_root', 4000, 4000,
+                '{"role":"user","text":"root prompt"}');
+            INSERT INTO message VALUES ('msg_child_user', 'ses_child', 4500, 4500,
+                '{"role":"user","text":"child prompt"}');
+            INSERT INTO part VALUES ('p_root', 'msg_root', 'ses_root', 4000, 4000,
+                '{"type":"tool","execution":"started","tool":"bash","callID":"c1","state":{"status":"running"}}');
+            INSERT INTO part VALUES ('p_child', 'msg_child', 'ses_child', 4500, 4500,
+                '{"type":"step-finish"}');
+            """
+        XCTAssertEqual(sqlite3_exec(db, insert, nil, nil, nil), SQLITE_OK)
+
+        let batch = MiMoStoreEventFeed.readNew(dbPath: dbPath, cursor: .init())
+        let cardIds = batch.hooks.compactMap { $0["session_id"] as? String }
+        XCTAssertFalse(cardIds.isEmpty)
+        XCTAssertEqual(Set(cardIds), ["mimo-ses_root"], "child rows must not build a card")
+        // The cursor still walks past the skipped child rows.
+        XCTAssertEqual(batch.cursor.messagesTime, 4500)
+        XCTAssertEqual(batch.cursor.partsTime, 4500)
+    }
 }

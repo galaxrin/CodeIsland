@@ -347,6 +347,10 @@ class HookServer {
     private static let declaredParentMarkerBytes = Data(DeclaredSubsession.parentKey.utf8)
     private static let sourceMarkerBytes = Data(#""_source""#.utf8)
     private static let codexMarkerBytes = Data("codex".utf8)
+    /// A MiMo card's session id (`mimo-<store id>`) or source: its store row
+    /// may name a parent, so its hooks are routed in every mode.
+    private static let mimoSessionMarkerBytes = Data(#""session_id":"mimo-"#.utf8)
+    private static let mimoSourceMarkerBytes = Data(#""_source":"mimo"#.utf8)
     private static let cursorTranscriptMarkerBytes = Data("agent-transcripts".utf8)
     private static let cursorSourceExactBytes = Data(#""_source":"cursor""#.utf8)
     private static let cursorCliSourceExactBytes = Data(#""_source":"cursor-cli""#.utf8)
@@ -404,6 +408,12 @@ class HookServer {
         if data.range(of: declaredParentMarkerBytes) != nil
             || data.range(of: pluginMarkerBytes) != nil
             || (data.range(of: sourceMarkerBytes) != nil && data.range(of: codexMarkerBytes) != nil) {
+            return true
+        }
+        // A MiMo child (store `parent_id`): in every mode, so its hooks link
+        // or fold instead of building an orphan card.
+        if data.range(of: mimoSessionMarkerBytes) != nil
+            || data.range(of: mimoSourceMarkerBytes) != nil {
             return true
         }
         // A Cursor Task whose transcript path names its chat, in every mode.

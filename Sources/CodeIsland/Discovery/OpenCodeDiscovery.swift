@@ -122,6 +122,29 @@ enum OpenCodeDiscovery {
         } ?? []
     }
 
+    /// `session.parent_id` for a MiMo store session: the store id of the
+    /// subagent session it spawned, nil when the row has none (or is gone).
+    /// What ``MimoSubsession`` folds a child's card under.
+    static func mimoParentStoreId(
+        of storeId: String,
+        dbPath: String? = nil
+    ) -> String? {
+        guard !storeId.isEmpty else { return nil }
+        return SQLiteReader.withSQLiteDatabase(at: dbPath ?? mimoDatabasePath()) { db in
+            guard let statement = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: "SELECT parent_id FROM session WHERE id = ? LIMIT 1;"
+            ) else { return nil }
+            defer { sqlite3_finalize(statement) }
+            SQLiteReader.bindSQLiteText(storeId, to: statement, index: 1)
+            guard sqlite3_step(statement) == SQLITE_ROW,
+                  let parent = SQLiteReader.sqliteColumnString(statement, index: 0) else {
+                return nil
+            }
+            return parent.isEmpty ? nil : parent
+        }
+    }
+
     /// Newest `part.time_updated` for a session (ms epoch).
     private static func latestPartTimeMs(db: OpaquePointer, sessionId: String) -> Int64 {
         guard let statement = SQLiteReader.prepareSQLiteStatement(
@@ -227,6 +250,40 @@ enum OpenCodeDiscovery {
         }
     }
 
+    /// Assistant-token totals for one session, for the footer's usage line:
+    /// `session_id` may be the card key (`mimo-<id>`) or the store row id.
+    /// Reads nothing (zeros) when the store or the row is missing.
+    static func mimoTokenUsage(
+        dbPath: String = mimoDatabasePath(),
+        sessionId: String
+    ) -> (input: Double, output: Double, cost: Double) {
+        let storeId = sessionId.hasPrefix("mimo-") ? String(sessionId.dropFirst("mimo-".count)) : sessionId
+        guard !storeId.isEmpty else { return (0, 0, 0) }
+        let totals: (Double, Double, Double)? = SQLiteReader.withSQLiteDatabase(at: dbPath) { db in
+            guard let statement = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: """
+                    SELECT COALESCE(SUM(json_extract(data, '$.tokens.input')), 0),
+                           COALESCE(SUM(json_extract(data, '$.tokens.output')), 0),
+                           COALESCE(SUM(json_extract(data, '$.cost')), 0)
+                    FROM message
+                    WHERE session_id = ?
+                      AND json_extract(data, '$.role') = 'assistant';
+                    """
+            ) else { return nil }
+            defer { sqlite3_finalize(statement) }
+            SQLiteReader.bindSQLiteText(storeId, to: statement, index: 1)
+            guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
+            return (
+                sqlite3_column_double(statement, 0),
+                sqlite3_column_double(statement, 1),
+                sqlite3_column_double(statement, 2)
+            )
+        }
+        guard let totals else { return (0, 0, 0) }
+        return (input: totals.0, output: totals.1, cost: totals.2)
+    }
+
     private static func findActiveOpenCodeStoreSessions(
         pids: [pid_t],
         dbPath: String,
@@ -283,7 +340,7 @@ enum OpenCodeDiscovery {
         after processStart: Date?,
         rootSessionsOnly: Bool = false
     ) -> (sessionId: String, modifiedAt: Date)? {
-        let rootFilter = rootSessionsOnly ? "AND parent_id IS NULL" : ""
+        let rootFilter = rootSessionsOnly ? "AND (parent_id IS NULL OR parent_id = '')" : ""
         let minUpdatedAtMs = processStart.map { Int64($0.timeIntervalSince1970 * 1000) - 10_000 }
         let legacy = firstRecentSession(
             in: db,

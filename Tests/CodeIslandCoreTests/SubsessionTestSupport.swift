@@ -8,18 +8,26 @@ final class StubSubsessionContext: SubsessionContext {
     /// Rollout answers by transcript path; any other path is unreadable.
     var rollouts: [String: CodexTranscriptSubagentInspection]
     private(set) var rolloutQueries: [String] = []
+    /// MiMo store `parent_id` answers by store session id.
+    var mimoParents: [String: String] = [:]
 
     init(
         cards: [String: SessionSnapshot] = [:],
-        rollouts: [String: CodexTranscriptSubagentInspection] = [:]
+        rollouts: [String: CodexTranscriptSubagentInspection] = [:],
+        mimoParents: [String: String] = [:]
     ) {
         self.cards = cards
         self.rollouts = rollouts
+        self.mimoParents = mimoParents
     }
 
     func codexRolloutInspection(transcriptPath: String) -> CodexTranscriptSubagentInspection {
         rolloutQueries.append(transcriptPath)
         return rollouts[transcriptPath] ?? .unavailable
+    }
+
+    func mimoParentStoreId(of storeId: String) -> String? {
+        mimoParents[storeId]
     }
 }
 

@@ -25,6 +25,9 @@ public struct SubsessionLink: Equatable, Sendable {
         case codexThread = "codex"
         /// Another agent firing this agent's hooks (`_via_plugin`, #123).
         case pluginProxy = "plugin"
+        /// A MiMo Code subagent session: its store row's `parent_id` names
+        /// the session it works for (`MimoSubsession`).
+        case mimo = "mimo"
 
         /// The subagent row label for a folded child whose hook names no
         /// `agent_type`.
@@ -33,7 +36,7 @@ public struct SubsessionLink: Equatable, Sendable {
             case .declared: return "subagent"
             case .cursorTask: return "cursor-subagent"
             case .codexThread: return "default"
-            case .pluginProxy: return "subagent"
+            case .pluginProxy, .mimo: return "subagent"
             }
         }
 
@@ -45,7 +48,7 @@ public struct SubsessionLink: Equatable, Sendable {
         public var isAnnouncedByEveryHook: Bool {
             switch self {
             case .declared, .pluginProxy: return true
-            case .cursorTask, .codexThread: return false
+            case .cursorTask, .codexThread, .mimo: return false
             }
         }
 
@@ -141,6 +144,14 @@ public protocol SubsessionContext {
     /// its thread's parent. The app reads each rollout once
     /// (``CodexRolloutCache``): this runs for every Codex hook.
     func codexRolloutInspection(transcriptPath: String) -> CodexTranscriptSubagentInspection
+    /// The store session id of the parent of MiMo store session `storeId`
+    /// (`session.parent_id`), nil when it has none or the store is unreadable.
+    func mimoParentStoreId(of storeId: String) -> String?
+}
+
+public extension SubsessionContext {
+    /// Tests and contexts with no MiMo store answer as "no parent".
+    func mimoParentStoreId(of storeId: String) -> String? { nil }
 }
 
 /// Lookups over the island's cards that resolving a child's parent needs.

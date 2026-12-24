@@ -9,9 +9,27 @@ private let log = Logger(subsystem: "com.codeisland", category: "AppState")
 struct AppSubsessionContext: SubsessionContext {
     let cards: [String: SessionSnapshot]
     let codexRollouts: CodexRolloutCache
+    let mimoParents: MimoParentLookup
 
     func codexRolloutInspection(transcriptPath: String) -> CodexTranscriptSubagentInspection {
         codexRollouts.inspection(transcriptPath: transcriptPath)
+    }
+
+    func mimoParentStoreId(of storeId: String) -> String? {
+        mimoParents.parentId(of: storeId)
+    }
+}
+
+/// `session.parent_id` lookups for ``MimoSubsession``, cached: a row's
+/// parent never changes, and every MiMo hook would otherwise open the store.
+final class MimoParentLookup {
+    private var cache: [String: String?] = [:]
+
+    func parentId(of storeId: String) -> String? {
+        if let cached = cache[storeId] { return cached }
+        let parent = OpenCodeDiscovery.mimoParentStoreId(of: storeId)
+        cache[storeId] = parent
+        return parent
     }
 }
 
@@ -372,6 +390,7 @@ final class AppState {
             }
             if surface.isExpanded {
                 refreshClaudeUsageIfStale()
+                refreshMimoUsageIfStale()
                 refreshCodexLimitsIfStale()
                 claudeQuota.noteExpanded()
                 mimoQuota.noteExpanded()
@@ -421,6 +440,11 @@ final class AppState {
     /// Local-transcript token usage shown in the session-list footer.
     /// Refreshed lazily on panel expansion (no resident timer, no API calls).
     var claudeUsage: ClaudeUsageScanner.Snapshot?
+    /// The newest local MiMo session's assistant-token totals, read from
+    /// `mimocode.db` for the footer's per-session usage line. Refreshed on
+    /// panel expansion and when a MiMo turn ends.
+    var mimoUsage: MiMoUsage?
+    @ObservationIgnored private var mimoUsageReadAt: Date?
     /// Subscription rate limits (5h / weekly) from Anthropic — opt-in, network.
     let claudeQuota = ClaudeQuotaMonitor()
     /// MiMo platform quota (balance + Token Plan) via MiMo Desktop cookies — opt-in, network.
@@ -429,6 +453,11 @@ final class AppState {
     /// engine loads no plugins, so this is MiMo's live status path (same
     /// reducer as Claude's and Codex's hooks).
     let mimoStoreFeed = MiMoStoreEventFeed()
+    /// agent-gateway `/v1/contacts` busy markers: a turn the store has not
+    /// written parts for yet still shows as running on its card.
+    let mimoGatewayFeed = MiMoAgentGatewayFeed()
+    /// Cards this feed promoted idle → running; settled back when busy clears.
+    @ObservationIgnored private var mimoGatewayPromoted: Set<String> = []
     /// Process-wide, not per-instance: the scan reads one shared history
     /// (`~/.claude`), so two concurrent runs are always duplicate work. Production
     /// has a single AppState and never noticed, but anything constructing several —
@@ -436,6 +465,8 @@ final class AppState {
     /// `.utility` cooperative pool and starves every other detached probe on it
     /// (git-branch resolution among them).
     private static var usageScanInFlight = false
+    /// One footer read at a time, same as Claude's scan.
+    private static var mimoUsageReadInFlight = false
     /// Incremental parse state — round-trips through each detached scan so
     /// growing transcripts are only read past their last consumed offset.
     private var usageFileCache = ClaudeUsageScanner.FileCache()
@@ -541,6 +572,10 @@ final class AppState {
     /// Sub-Sessions asks on every Codex hook, and reads a rollout once.
     @ObservationIgnored
     let codexRollouts = CodexRolloutCache(read: { CodexDiscovery.inspectCodexSubagentMetadata(inTranscriptPath: $0) })
+    /// `session.parent_id` per MiMo store id: Agent Sub-Sessions asks on
+    /// every MiMo hook, and a row's parent never changes.
+    @ObservationIgnored
+    let mimoParents = MimoParentLookup()
     private var isShowingCompletion: Bool {
         if case .completionCard = surface { return true }
         return false
@@ -1666,6 +1701,45 @@ final class AppState {
         }
     }
 
+    /// The footer's MiMo line follows one session — the most recently active
+    /// local MiMo card — read from its store rows (one SQL, no network).
+    /// Throttled on expansion; a finished MiMo turn reads fresh numbers.
+    func refreshMimoUsageIfStale(force: Bool = false) {
+        guard UserDefaults.standard.bool(forKey: SettingsKey.showUsageStats) else { return }
+        guard !Self.mimoUsageReadInFlight else { return }
+        if !force, let readAt = mimoUsageReadAt, Date().timeIntervalSince(readAt) < 30 { return }
+        guard let target = sessions
+            .filter({ $0.value.source == "mimo" && $0.value.isRemote != true })
+            .max(by: { $0.value.lastActivity < $1.value.lastActivity })
+        else {
+            mimoUsage = nil
+            return
+        }
+        let cardKey = target.key
+        let provider = target.value.providerSessionId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let storeId: String
+        if let provider, !provider.isEmpty {
+            storeId = provider
+        } else if cardKey.hasPrefix("mimo-") {
+            storeId = String(cardKey.dropFirst("mimo-".count))
+        } else {
+            storeId = cardKey
+        }
+        let dbPath = OpenCodeDiscovery.mimoDatabasePath()
+        Self.mimoUsageReadInFlight = true
+        mimoUsageReadAt = Date()
+        Task.detached(priority: .utility) {
+            let totals = OpenCodeDiscovery.mimoTokenUsage(dbPath: dbPath, sessionId: storeId)
+            let usage = MiMoUsage(
+                sessionId: cardKey, input: totals.input, output: totals.output, cost: totals.cost
+            )
+            await MainActor.run { [weak self] in
+                self?.mimoUsage = usage.isEmpty ? nil : usage
+                AppState.mimoUsageReadInFlight = false
+            }
+        }
+    }
+
     /// Off the main thread: a stat per log file, a tail read only for logs
     /// that grew since the last read. `delay` lets Codex finish writing the
     /// turn's last event first: its log is written asynchronously, and a
@@ -2285,6 +2359,8 @@ final class AppState {
         if normalizedEventName == "Stop",
            let s = sessions[sessionId], s.source == "mimo", s.isRemote != true {
             mimoQuota.noteStop()
+            // The turn's tokens are on disk now; the footer's line follows.
+            refreshMimoUsageIfStale(force: true)
         }
         // A finished local Codex turn has logged its latest limits.
         if normalizedEventName == "Stop",
@@ -3057,7 +3133,7 @@ final class AppState {
 
     /// What Agent Sub-Sessions needs from the island to route one hook.
     var subsessionContext: AppSubsessionContext {
-        AppSubsessionContext(cards: sessions, codexRollouts: codexRollouts)
+        AppSubsessionContext(cards: sessions, codexRollouts: codexRollouts, mimoParents: mimoParents)
     }
 
     func denyPermission(expectedSessionId: String? = nil) {
@@ -3176,6 +3252,16 @@ final class AppState {
         continuation: CheckedContinuation<Data, Never>,
         hookConnectionId: UUID? = nil
     ) {
+        handleAskUserQuestion(event, resolution: .hook(continuation), hookConnectionId: hookConnectionId)
+    }
+
+    /// The same flow for a question with no hook socket behind it — the store
+    /// feed's, whose answer belongs to MiMo Desktop. Nothing is written back.
+    func handleAskUserQuestion(
+        _ event: HookEvent,
+        resolution: QuestionResolution,
+        hookConnectionId: UUID? = nil
+    ) {
         let sessionId = event.sessionId ?? "default"
         reviveRemovedSession(sessionId)
         if sessions[sessionId] == nil {
@@ -3190,7 +3276,7 @@ final class AppState {
 
         // As for a closed subagent's permission request: no card, no decision.
         if shouldSuppressClosedSubagentUI(sessionId: sessionId, agentId: event.agentId) {
-            continuation.resume(returning: Self.noDecisionAnswer)
+            resolution.resumeHook(returning: Self.noDecisionAnswer)
             return
         }
 
@@ -3264,7 +3350,7 @@ final class AppState {
                 ] as [String: Any]
             ]
             let responseData = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
-            continuation.resume(returning: responseData)
+            resolution.resumeHook(returning: responseData)
             sessions[sessionId]?.status = .processing
             refreshDerivedState()
             return
@@ -3281,7 +3367,7 @@ final class AppState {
         let request = QuestionRequest(
             event: event,
             question: askItems[0].payload,
-            continuation: continuation,
+            resolution: resolution,
             isFromPermission: true,
             askUserQuestionState: askState,
             hookConnectionId: hookConnectionId
@@ -4073,8 +4159,56 @@ final class AppState {
         // then watch all known session-store roots so discovery keeps working when
         // hooks are missed.
         discovery.start()
-        mimoStoreFeed.onEvent = { [weak self] event in self?.handleEvent(event, notify: true) }
+        mimoStoreFeed.onEvent = { [weak self] event in
+            guard let self else { return }
+            // The feed's pending-question payload: the card mirrors the wait,
+            // the answer stays in MiMo Desktop (no hook socket to reply on).
+            if event.toolName == "AskUserQuestion" {
+                handleAskUserQuestion(event, resolution: .displayOnly)
+            } else {
+                handleEvent(event, notify: true)
+            }
+        }
+        mimoStoreFeed.onWaiting = { [weak self] sessionId, status in
+            Task { @MainActor in
+                guard let self else { return }
+                guard var session = self.sessions[sessionId] else { return }
+                // Only a waiting state can claim the card; idle/running keep
+                // whatever the store feed already decided.
+                if let status {
+                    session.status = status
+                    self.sessions[sessionId] = session
+                    self.refreshDerivedState()
+                } else if session.status == .waitingApproval || session.status == .waitingQuestion {
+                    session.status = .idle
+                    self.sessions[sessionId] = session
+                    self.refreshDerivedState()
+                }
+            }
+        }
         mimoStoreFeed.start()
+        mimoGatewayFeed.onBusyChange = { [weak self] cardId, busy in
+            self?.applyMimoGatewayBusy(cardId: cardId, busy: busy)
+        }
+        mimoGatewayFeed.start()
+    }
+
+    /// Gateway busy → `.running` on an idle MiMo card; clear settles only
+    /// what this path promoted (a real Stop hook still owns the rest).
+    private func applyMimoGatewayBusy(cardId: String, busy: Bool) {
+        guard var session = sessions[cardId], session.source == "mimo" else { return }
+        if busy {
+            guard session.status == .idle else { return }
+            session.status = .running
+            sessions[cardId] = session
+            mimoGatewayPromoted.insert(cardId)
+            refreshDerivedState()
+        } else if mimoGatewayPromoted.contains(cardId), session.status == .running {
+            session.status = .idle
+            sessions[cardId] = session
+            mimoGatewayPromoted.remove(cardId)
+            refreshDerivedState()
+        }
     }
 
     /// Re-arm discovery after the watched roots changed — an extra config dir
@@ -5376,6 +5510,7 @@ final class AppState {
 
     func stopSessionDiscovery() {
         discovery.stop()
+        mimoGatewayFeed.stop()
         rotation.stopTimer()
         cleanupTimer?.invalidate()
         cleanupTimer = nil
