@@ -374,8 +374,10 @@ final class AppState {
                 refreshClaudeUsageIfStale()
                 refreshCodexLimitsIfStale()
                 claudeQuota.noteExpanded()
+                mimoQuota.noteExpanded()
             } else {
                 claudeQuota.noteCollapsed()
+                mimoQuota.noteCollapsed()
             }
             if surface != oldValue {
                 followUps.surfaceChanged(surface)
@@ -421,6 +423,8 @@ final class AppState {
     var claudeUsage: ClaudeUsageScanner.Snapshot?
     /// Subscription rate limits (5h / weekly) from Anthropic — opt-in, network.
     let claudeQuota = ClaudeQuotaMonitor()
+    /// MiMo platform quota (balance + Token Plan) via MiMo Desktop cookies — opt-in, network.
+    let mimoQuota = MiMoQuotaMonitor()
     /// Process-wide, not per-instance: the scan reads one shared history
     /// (`~/.claude`), so two concurrent runs are always duplicate work. Production
     /// has a single AppState and never noticed, but anything constructing several —
@@ -2246,6 +2250,11 @@ final class AppState {
         if normalizedEventName == "Stop",
            let s = sessions[sessionId], s.isClaude, s.isRemote != true {
             claudeQuota.noteStop()
+        }
+        // A finished local MiMo turn books against Token Plan the same way.
+        if normalizedEventName == "Stop",
+           let s = sessions[sessionId], s.source == "mimo", s.isRemote != true {
+            mimoQuota.noteStop()
         }
         // A finished local Codex turn has logged its latest limits.
         if normalizedEventName == "Stop",

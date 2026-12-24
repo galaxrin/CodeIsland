@@ -101,6 +101,10 @@ enum SettingsKey {
     // Codex plan limits (read from Codex's local session logs)
     static let showCodexLimits = "showCodexLimits"
 
+    // MiMo platform quota (balance + Token Plan, via MiMo Desktop's cookies)
+    static let showMiMoQuota = "showMiMoQuota"
+    static let mimoQuotaChip = "mimoQuotaChip"
+
     // Completion notification: "expand" | "glance" | "off". Successor of the
     // boolean autoExpandOnCompletion — see AppState.completionStyle migration.
     static let completionNotificationStyle = "completionNotificationStyle"
@@ -242,6 +246,8 @@ struct SettingsDefaults {
     static let showClaudeQuota = false
     static let claudeQuotaChip = "auto"
     static let showCodexLimits = false
+    static let showMiMoQuota = false
+    static let mimoQuotaChip = true
 
     static let rotationInterval = 5
 
@@ -358,6 +364,8 @@ class SettingsManager {
             SettingsKey.showClaudeQuota: SettingsDefaults.showClaudeQuota,
             SettingsKey.claudeQuotaChip: SettingsDefaults.claudeQuotaChip,
             SettingsKey.showCodexLimits: SettingsDefaults.showCodexLimits,
+            SettingsKey.showMiMoQuota: SettingsDefaults.showMiMoQuota,
+            SettingsKey.mimoQuotaChip: SettingsDefaults.mimoQuotaChip,
             SettingsKey.rotationInterval: SettingsDefaults.rotationInterval,
             SettingsKey.maxToolHistory: SettingsDefaults.maxToolHistory,
             SettingsKey.showTaskProgress: SettingsDefaults.showTaskProgress,

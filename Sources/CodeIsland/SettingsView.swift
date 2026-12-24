@@ -1446,6 +1446,8 @@ private struct AppearancePage: View {
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.showCodexLimits) private var showCodexLimits = SettingsDefaults.showCodexLimits
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
+    @AppStorage(SettingsKey.showMiMoQuota) private var showMiMoQuota = SettingsDefaults.showMiMoQuota
+    @AppStorage(SettingsKey.mimoQuotaChip) private var mimoQuotaChip = SettingsDefaults.mimoQuotaChip
     @AppStorage(SettingsKey.collapsedWidthScale) private var collapsedWidthScale = SettingsDefaults.collapsedWidthScale
     @AppStorage(SettingsKey.notchHeightMode) private var notchHeightModeRaw = SettingsDefaults.notchHeightMode
     @AppStorage(SettingsKey.customNotchHeight) private var customNotchHeight = SettingsDefaults.customNotchHeight
@@ -1664,6 +1666,14 @@ private struct AppearancePage: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle(l10n["show_mimo_quota"], isOn: $showMiMoQuota)
+                    Text(l10n["show_mimo_quota_desc"])
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                }
+                Toggle(l10n["mimo_quota_chip"], isOn: $mimoQuotaChip)
+                    .disabled(!showMiMoQuota)
             }
         }
         .formStyle(.grouped)

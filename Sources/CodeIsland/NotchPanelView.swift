@@ -661,6 +661,8 @@ private struct CompactLeftWing: View {
     @AppStorage(SettingsKey.defaultSource) private var settingsDefaultSource = SettingsDefaults.defaultSource
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.claudeQuotaChip) private var claudeQuotaChip = SettingsDefaults.claudeQuotaChip
+    @AppStorage(SettingsKey.showMiMoQuota) private var showMiMoQuota = SettingsDefaults.showMiMoQuota
+    @AppStorage(SettingsKey.mimoQuotaChip) private var mimoQuotaChip = SettingsDefaults.mimoQuotaChip
     @AppStorage(SettingsKey.mascotStyle) private var mascotStyle = SettingsDefaults.mascotStyle
 
     private var displaySession: SessionSnapshot? {
@@ -743,6 +745,14 @@ private struct CompactLeftWing: View {
                         stale: appState.claudeQuota.lastError != nil,
                         showsPace: QuotaChip.paceFits(mascotSize: mascotSize)
                     )
+                        .fixedSize()
+                        .background(GeometryReader { geo in
+                            Color.clear.preference(key: QuotaChipWidthKey.self, value: geo.size.width)
+                        })
+                        .transition(.opacity)
+                } else if showMiMoQuota, mimoQuotaChip, let mimo = appState.mimoQuota.snapshot {
+                    // MiMo quota fills the same idle slot: balance + plan %.
+                    MiMoQuotaChip(snapshot: mimo, stale: appState.mimoQuota.lastError != nil)
                         .fixedSize()
                         .background(GeometryReader { geo in
                             Color.clear.preference(key: QuotaChipWidthKey.self, value: geo.size.width)
@@ -3077,6 +3087,7 @@ private struct SessionListView: View, Equatable {
     @AppStorage(SettingsKey.showUsageStats) private var showUsageStats = SettingsDefaults.showUsageStats
     @AppStorage(SettingsKey.showClaudeQuota) private var showClaudeQuota = SettingsDefaults.showClaudeQuota
     @AppStorage(SettingsKey.showCodexLimits) private var showCodexLimits = SettingsDefaults.showCodexLimits
+    @AppStorage(SettingsKey.showMiMoQuota) private var showMiMoQuota = SettingsDefaults.showMiMoQuota
     @AppStorage(SettingsKey.sessionListDensity) private var densityRaw = SettingsDefaults.sessionListDensity
     @AppStorage(SettingsKey.contentFontSize) private var contentFontSize = SettingsDefaults.contentFontSize
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
@@ -3127,16 +3138,17 @@ private struct SessionListView: View, Equatable {
     }
 
     /// Footer lines past the first (`SessionListFooterContent.extraHeight`).
-    /// Only Codex's line adds one, so nothing else is read while it's off.
     private var footerExtraHeight: CGFloat {
-        guard onlySessionId == nil, showCodexLimits, appState.codexLimits != nil else { return 0 }
+        guard onlySessionId == nil else { return 0 }
         return SessionListFooterContent.resolve(
             showClaudeQuota: showClaudeQuota,
             hasSnapshot: appState.claudeQuota.snapshot != nil,
             hasError: appState.claudeQuota.lastError != nil,
             hasUsage: UsageFooterText.shownUsage(appState.claudeUsage, enabled: showUsageStats) != nil,
-            showCodexLimits: true,
-            hasCodexLimits: true
+            showCodexLimits: showCodexLimits,
+            hasCodexLimits: appState.codexLimits != nil,
+            showMiMoQuota: showMiMoQuota,
+            hasMiMoQuota: appState.mimoQuota.snapshot != nil
         ).extraHeight
     }
 
@@ -3368,7 +3380,8 @@ private struct SessionListView: View, Equatable {
                         appState: appState,
                         showUsageStats: showUsageStats,
                         showClaudeQuota: showClaudeQuota,
-                        showCodexLimits: showCodexLimits
+                        showCodexLimits: showCodexLimits,
+                        showMiMoQuota: showMiMoQuota
                     )
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { footerHeight = $0 }
@@ -3792,6 +3805,50 @@ struct QuotaChip: View {
     }
 }
 
+/// Collapsed-island chip for MiMo: "MiMo" + balance + plan ring/percent.
+/// Same idle tool slot as `QuotaChip`, shown when Claude's chip is off.
+struct MiMoQuotaChip: View {
+    let snapshot: MiMoQuotaSnapshot
+    let stale: Bool
+    @ObservedObject private var l10n = L10n.shared
+
+    /// First-frame width guess before measurement.
+    static func estimatedWidth(for snapshot: MiMoQuotaSnapshot) -> CGFloat {
+        78 + CGFloat(snapshot.moneyText().count) * 6.2
+    }
+
+    private var planColor: Color {
+        if snapshot.planPercent >= ClaudeQuotaSelector.alertPercent { return QuotaStyle.warning }
+        return QuotaStyle.normal
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text("MiMo")
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.ink(0.5))
+                .lineLimit(1)
+            Text(snapshot.moneyText())
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(Palette.ink(0.75))
+                .lineLimit(1)
+            ZStack {
+                Circle().stroke(Palette.ink(0.18), lineWidth: 2)
+                Circle()
+                    .trim(from: 0, to: min(snapshot.planPercent / 100, 1))
+                    .stroke(planColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 9, height: 9)
+            Text(ClaudeQuotaFormat.percent(snapshot.planPercent))
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(planColor)
+        }
+        .opacity(stale ? 0.55 : 1)
+        .help(snapshot.detailText() + (stale ? "\n" + l10n["quota_stale"] : ""))
+    }
+}
+
 // MARK: - Session list footer (plan limits, token usage)
 
 /// Which lines the session list's footer shows.
@@ -3802,11 +3859,13 @@ struct SessionListFooterContent: Equatable {
     var tokens = false
     /// "Plan limits: could not reach Anthropic" — limits on, nothing fetched.
     var quotaMessage = false
-    /// Codex's limits on a line of their own, last.
+    /// Codex's limits on a line of their own.
     var codexLimits = false
+    /// MiMo balance + Token Plan on a line of their own.
+    var mimoLimits = false
 
     /// Both providers' limits on screen: each line names its provider.
-    var namesProviders: Bool { limits && codexLimits }
+    var namesProviders: Bool { limits && (codexLimits || mimoLimits) }
 
     /// With plan limits on and fetched, they lead and the tokens fold into
     /// their line; otherwise (setting off, first fetch pending or failed) the
@@ -3819,12 +3878,15 @@ struct SessionListFooterContent: Equatable {
         hasError: Bool,
         hasUsage: Bool,
         showCodexLimits: Bool = false,
-        hasCodexLimits: Bool = false
+        hasCodexLimits: Bool = false,
+        showMiMoQuota: Bool = false,
+        hasMiMoQuota: Bool = false
     ) -> Self {
         var content = showClaudeQuota && hasSnapshot
             ? Self(limits: true)
             : Self(tokens: hasUsage, quotaMessage: showClaudeQuota && hasError)
         content.codexLimits = showCodexLimits && hasCodexLimits
+        content.mimoLimits = showMiMoQuota && hasMiMoQuota
         return content
     }
 
@@ -3835,11 +3897,17 @@ struct SessionListFooterContent: Equatable {
     /// padding, less the 7pt the line above gives up).
     static let stackedCodexLineHeight: CGFloat = 24
 
-    /// Room the session list leaves for footer lines past the first. The
-    /// window budgets one (PanelHeightMetrics.desiredHeight); without this a
-    /// list just short of scrolling pushed the second line and the panel's
-    /// rounded bottom past the bottom of the window.
-    var extraHeight: CGFloat { codexLimits && hasLineAboveCodex ? Self.stackedCodexLineHeight : 0 }
+    /// Footer lines past the first. The window budgets one
+    /// (PanelHeightMetrics.desiredHeight); without this a list just short of
+    /// scrolling pushed the extra lines and the panel's rounded bottom past
+    /// the bottom of the window.
+    var extraHeight: CGFloat {
+        var lines = 0
+        if limits || tokens || quotaMessage { lines += 1 }
+        if codexLimits { lines += 1 }
+        if mimoLimits { lines += 1 }
+        return CGFloat(max(0, lines - 1)) * Self.stackedCodexLineHeight
+    }
 }
 
 /// The footer's words: token totals ("last 5h: 422K in · 96K out") and the
@@ -3961,25 +4029,29 @@ private struct SessionListFooter: View {
     let showUsageStats: Bool
     let showClaudeQuota: Bool
     let showCodexLimits: Bool
+    let showMiMoQuota: Bool
 
     var body: some View {
         let usage = UsageFooterText.shownUsage(appState.claudeUsage, enabled: showUsageStats)
         let snapshot = appState.claudeQuota.snapshot
         let error = appState.claudeQuota.lastError
         let codex = appState.codexLimits
+        let mimo = appState.mimoQuota.snapshot
         let content = SessionListFooterContent.resolve(
             showClaudeQuota: showClaudeQuota,
             hasSnapshot: snapshot != nil,
             hasError: error != nil,
             hasUsage: usage != nil,
             showCodexLimits: showCodexLimits,
-            hasCodexLimits: codex != nil
+            hasCodexLimits: codex != nil,
+            showMiMoQuota: showMiMoQuota,
+            hasMiMoQuota: mimo != nil
         )
         if content.limits, let snapshot {
             QuotaFooterLine(
                 snapshot: snapshot, error: error, usage: usage,
                 title: content.namesProviders ? "Claude" : nil,
-                followedByLine: content.codexLimits
+                followedByLine: content.codexLimits || content.mimoLimits
             )
         }
         if content.tokens, let usage {
@@ -3989,7 +4061,18 @@ private struct SessionListFooter: View {
             QuotaFooterMessage(error: error)
         }
         if content.codexLimits, let codex {
-            CodexLimitsFooterLine(reading: codex, followsLine: content.hasLineAboveCodex)
+            CodexLimitsFooterLine(
+                reading: codex,
+                followsLine: content.hasLineAboveCodex,
+                followedByLine: content.mimoLimits
+            )
+        }
+        if content.mimoLimits, let mimo {
+            MiMoQuotaFooterLine(
+                snapshot: mimo,
+                error: appState.mimoQuota.lastError,
+                followsLine: content.limits || content.tokens || content.quotaMessage || content.codexLimits
+            )
         }
     }
 }
@@ -4075,6 +4158,8 @@ private struct CodexLimitsFooterLine: View {
     let reading: CodexRateLimits.Reading
     /// Another footer line sits above: less space on top.
     let followsLine: Bool
+    /// Another footer line follows: less space below.
+    var followedByLine = false
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.panelContentVisibility) private var visibility
 
@@ -4097,12 +4182,45 @@ private struct CodexLimitsFooterLine: View {
             .font(.system(size: 10, weight: .medium, design: .monospaced))
             .padding(.horizontal, 14)
             .padding(.top, followsLine ? 2 : 7)
-            .padding(.bottom, 9)
+            .padding(.bottom, followedByLine ? 2 : 9)
             .contentShape(Rectangle())
             .help(tooltip)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tooltip)
         }
+    }
+}
+
+/// MiMo balance + Token Plan on one line, last: "MiMo  ¥0.19 · Standard 8% ·
+/// 本月 7.9%". Full numbers live in the tooltip.
+private struct MiMoQuotaFooterLine: View {
+    let snapshot: MiMoQuotaSnapshot
+    let error: MiMoQuotaClientError?
+    /// Another footer line sits above: less space on top.
+    let followsLine: Bool
+    @ObservedObject private var l10n = L10n.shared
+
+    var body: some View {
+        HStack(spacing: 8) {
+            QuotaFooterTitle(title: "MiMo")
+            Text(snapshot.summaryLine(l10nMonth: l10n["mimo_month_label"]))
+                .foregroundStyle(Palette.ink(0.85))
+            Spacer(minLength: 0)
+            if error != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(QuotaStyle.warning)
+                    .help(l10n["quota_stale"])
+            }
+        }
+        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .padding(.horizontal, 14)
+        .padding(.top, followsLine ? 2 : 7)
+        .padding(.bottom, 9)
+        .contentShape(Rectangle())
+        .help(snapshot.detailText() + (error != nil ? "\n" + l10n["quota_stale"] : ""))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(snapshot.detailText())
     }
 }
 
