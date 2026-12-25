@@ -110,6 +110,10 @@ struct CollapsiblePanelContent<Content: View>: View {
                 // list flew in from its parking spot and bounced into place.
                 .modifier(ParkingOffset(y: !expanded && settledClosed ? -RevealLayout.parkingDistance : 0))
         }
+        // Same spring as the outer width constraint — without this the height
+        // reveal used whatever transaction was ambient, so the panel widened
+        // first and the list dropped a beat later.
+        .animation(NotchAnimation.open, value: expanded)
         .opacity(expanded ? 1 : 0)
         .clipped()
         .allowsHitTesting(expanded)
