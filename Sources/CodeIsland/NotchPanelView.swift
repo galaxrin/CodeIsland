@@ -142,7 +142,6 @@ struct NotchPanelView: View {
 
     /// Delayed hover: prevents accidental expansion when mouse passes through
     @State private var hoverTimer: Timer?
-    @State private var transitionHold: Task<Void, Never>?
     @State private var isHovered = false
     @State private var idleHovered = false
     /// The remove-idle banner's height while it is up, which the session list
@@ -491,7 +490,10 @@ struct NotchPanelView: View {
                 }
             }
             .recordsCompletionCardChrome(in: cardSpace)
+            // easeOut, not the panel's spring: a spring on width overshoots
+            // (damping 0.82) and the island visibly bounced on expand/collapse.
             .frame(width: panelWidth)
+            .animation(.easeOut(duration: 0.22), value: panelWidth)
             .clipped()
             // Colours are read from the theme as views draw; a theme change
             // rebuilds the tree so every one of them reads the new palette.
@@ -626,14 +628,6 @@ struct NotchPanelView: View {
                     hoverPhase = .collapsed
                 } else if newSurface.isExpanded && hoverPhase != .expanded {
                     hoverPhase = .expanded
-                }
-                // Width animation lays the island out every frame; hold the
-                // mascot clocks to the slow rate until it settles.
-                visibility?.isTransitioning = true
-                transitionHold?.cancel()
-                transitionHold = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 400_000_000)
-                    visibility?.isTransitioning = false
                 }
             }
             // Outside onHover on purpose: the hover region moves with the bar.
