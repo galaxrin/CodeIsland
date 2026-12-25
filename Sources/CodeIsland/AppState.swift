@@ -703,7 +703,7 @@ final class AppState {
 
     private func startCleanupTimer() {
         guard cleanupTimer == nil else { return }
-        cleanupTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        cleanupTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.cleanupIdleSessions()
             }

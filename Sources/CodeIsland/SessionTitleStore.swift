@@ -65,7 +65,7 @@ enum SessionTitleStore {
         let path = dbPath ?? (provider == "mimo"
             ? OpenCodeDiscovery.mimoDatabasePath()
             : OpenCodeDiscovery.openCodeDatabasePath())
-        return SQLiteReader.withSQLiteDatabase(at: path) { db in
+        return SQLiteReader.withCachedDatabase(at: path) { db in
             guard let statement = SQLiteReader.prepareSQLiteStatement(
                 db: db,
                 sql: "SELECT title FROM session WHERE id = ? LIMIT 1;"

@@ -15,6 +15,32 @@ enum SQLiteReader {
         return body(db)
     }
 
+    /// Like `withSQLiteDatabase`, but reuses one read-only handle per path.
+    /// Hot paths (the MiMo store feed, discovery scans) hit the same file
+    /// every few seconds; open/close on a multi-GB SQLite was measurable.
+    private nonisolated(unsafe) static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var cachedPath: String?
+    private nonisolated(unsafe) static var cachedDB: OpaquePointer?
+
+    static func withCachedDatabase<T>(
+        at path: String,
+        body: (OpaquePointer) -> T?
+    ) -> T? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        if cachedPath != path || cachedDB == nil {
+            if let old = cachedDB { sqlite3_close_v2(old) }
+            cachedDB = nil
+            cachedPath = nil
+            guard let db = openReadOnly(path) else { return nil }
+            sqlite3_busy_timeout(db, 2000)
+            cachedDB = db
+            cachedPath = path
+        }
+        guard let db = cachedDB else { return nil }
+        return body(db)
+    }
+
     /// A read-only connection to the store at `path`.
     ///
     /// A WAL database whose -wal and -shm files are gone can't be read by a

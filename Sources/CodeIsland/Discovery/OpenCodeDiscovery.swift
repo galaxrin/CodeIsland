@@ -61,7 +61,7 @@ enum OpenCodeDiscovery {
         // the desktop store backfill below still runs.
         if ConfigInstaller.cliExists(source: "mimo") {
             sessions = findActiveOpenCodeStoreSessions(
-                pids: AgentProcessFinder.findMimoPids(candidatePids: candidatePids),
+                pids: cachedMimoCliPids(candidatePids: candidatePids),
                 dbPath: mimoDatabasePath(),
                 source: "mimo",
                 sessionIdPrefix: "mimo-",
@@ -70,6 +70,23 @@ enum OpenCodeDiscovery {
         }
         sessions.append(contentsOf: findDesktopMimoSessions())
         return sessions
+    }
+
+    /// `findMimoPids` walks every process's executable path — hundreds of
+    /// syscalls per discovery tick. The set changes rarely; re-use it for
+    /// ten seconds.
+    private nonisolated(unsafe) static let mimoPidLock = NSLock()
+    private nonisolated(unsafe) static var mimoPidCache: (at: Date, pids: [pid_t])?
+
+    static func cachedMimoCliPids(candidatePids: [pid_t]? = nil) -> [pid_t] {
+        mimoPidLock.lock()
+        defer { mimoPidLock.unlock() }
+        if let cached = mimoPidCache, Date().timeIntervalSince(cached.at) < 10 {
+            return cached.pids
+        }
+        let pids = AgentProcessFinder.findMimoPids(candidatePids: candidatePids)
+        mimoPidCache = (Date(), pids)
+        return pids
     }
 
     /// Recent root sessions for the Xiaomi MiMo desktop app. Its engine runs

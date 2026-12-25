@@ -145,7 +145,7 @@ final class MiMoStoreEventFeed {
         cursor: Cursor,
         limit: Int = 100
     ) -> (hooks: [[String: Any]], cursor: Cursor) {
-        SQLiteReader.withSQLiteDatabase(at: dbPath) { db in
+        return SQLiteReader.withCachedDatabase(at: dbPath) { db in
             var hooks: [[String: Any]] = []
             var next = cursor
             // Without a `session` table there is no `parent_id` to read —
