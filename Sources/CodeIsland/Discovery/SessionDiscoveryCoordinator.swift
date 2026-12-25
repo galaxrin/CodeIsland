@@ -93,6 +93,24 @@ final class SessionDiscoveryCoordinator {
     /// From `stop()` until `start()`: a cleanup tick or watcher event still
     /// queued from before starts no scan.
     private var isStopped = false
+    /// True while the panel is opening/closing: a full process scan competes
+    /// with the expand animation for the main thread (findPids alone was the
+    /// top frame during a hover-expand). Scans resume when it clears.
+    private var isPaused = false
+
+    /// Hold discovery for the length of a panel transition.
+    func pauseScans() {
+        isPaused = true
+        scanTask?.cancel()
+        scanTask = nil
+        pendingRescan = true
+    }
+
+    func resumeScans() {
+        guard isPaused else { return }
+        isPaused = false
+        if pendingRescan { requestScan() }
+    }
 
     init(scanners: Scanners = .current) {
         self.scanners = scanners
@@ -117,7 +135,7 @@ final class SessionDiscoveryCoordinator {
     /// Scan every enabled source; a request made while a scan runs is
     /// coalesced into one rescan after it.
     func requestScan() {
-        guard !isStopped else { return }
+        guard !isStopped, !isPaused else { return }
         if scanTask != nil {
             pendingRescan = true
             return
@@ -164,6 +182,7 @@ final class SessionDiscoveryCoordinator {
     /// `runningBundleIdentifiers` is only asked for once the interval has
     /// elapsed: building it goes out to LaunchServices.
     func pollCodexDesktopIfDue(now: Date, runningBundleIdentifiers: () -> Set<String>) {
+        guard !isPaused else { return }
         guard !isStopped else { return }
         // Check the cheap clock predicate before the expensive app list: the poll
         // is rate-limited to every 6s, so five of every six ticks can skip it.
