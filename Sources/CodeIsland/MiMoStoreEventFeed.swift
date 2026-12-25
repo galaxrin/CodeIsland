@@ -18,6 +18,8 @@ final class MiMoStoreEventFeed {
     /// Pending-approval/question flip from the desktop L1 API: session id →
     /// `.waitingApproval` / `.waitingQuestion`, or nil when clear.
     var onWaiting: ((String, AgentStatus?) -> Void)?
+    /// A desktop-api approval is waiting: card id + the engine's approval id.
+    var onPendingPermission: ((String, String, String) -> Void)?
 
     struct Cursor: Equatable, Sendable {
         var partsTime: Int64 = 0
@@ -118,6 +120,17 @@ final class MiMoStoreEventFeed {
                 self.waiting[storeId] = now
                 if was != now {
                     self.onWaiting?(cardId, now ? .waitingApproval : nil)
+                }
+                // Surface each pending approval as a card the island can answer.
+                if let status {
+                    for perm in status.pendingPermissions {
+                        let pid = (perm["id"] as? String)
+                            ?? ((perm["tool"] as? [String: Any])?["callID"] as? String)
+                            ?? ""
+                        let tool = ((perm["tool"] as? [String: Any])?["name"] as? String) ?? "Tool"
+                        guard !pid.isEmpty else { continue }
+                        self.onPendingPermission?(cardId, pid, tool)
+                    }
                 }
             }
         }

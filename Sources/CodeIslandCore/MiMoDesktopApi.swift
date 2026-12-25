@@ -124,6 +124,43 @@ public enum MiMoDesktopApi {
         )
     }
 
+    /// Answer a pending approval over the desktop L1 API.
+    /// `POST /v1/sessions/{id}/permissions/{approvalId}/reply`
+    /// Body: `{"choice":"allow-once"|"reject","idempotency_key":"…"}`.
+    /// 409 `approval-not-pending` means it was already answered elsewhere.
+    public static func replyPermission(
+        sessionId: String,
+        approvalId: String,
+        allow: Bool,
+        credentials: MiMoDesktopCredentials? = nil,
+        session: URLSession = MiMoDesktopApi.session
+    ) async throws {
+        guard let cred = credentials ?? MiMoDesktopCredentials.load() else {
+            throw MiMoDesktopApiError.noCredential
+        }
+        let storeId = sessionId.hasPrefix("mimo-") ? String(sessionId.dropFirst(5)) : sessionId
+        let url = URL(string: "http://127.0.0.1:\(cred.port)/v1/sessions/\(storeId)/permissions/\(approvalId)/reply")!
+        var req = request(url, token: cred.token)
+        req.httpMethod = "POST"
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "choice": allow ? "allow-once" : "reject",
+            "idempotency_key": UUID().uuidString,
+        ])
+        let (_, response): (Data, URLResponse)
+        do {
+            (_, response) = try await session.data(for: req)
+        } catch {
+            throw MiMoDesktopApiError.transport(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw MiMoDesktopApiError.parse }
+        switch http.statusCode {
+        case 200..<300: return
+        case 409: throw MiMoDesktopApiError.http(409)  // already answered
+        case 401, 403: throw MiMoDesktopApiError.http(http.statusCode)
+        default: throw MiMoDesktopApiError.http(http.statusCode)
+        }
+    }
+
     /// `GET /v1/sessions` — every conversation the desktop holds.
     public static func sessions(
         credentials: MiMoDesktopCredentials? = nil,

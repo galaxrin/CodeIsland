@@ -2852,6 +2852,63 @@ final class AppState {
         refreshDerivedState()
     }
 
+    /// MiMo Desktop keeps approvals in its own L1 API — the hook bridge
+    /// never sees them. When the card is for a mimo session, answer both:
+    /// the hook continuation (no-op for store-originated cards) and the
+    /// desktop endpoint the engine actually consults.
+    private func replyDesktopApiPermission(sessionId: String, event: HookEvent, allow: Bool) {
+        guard SessionSnapshot.normalizedSupportedSource(event.rawJSON["_source"] as? String) == "mimo"
+                || sessions[sessionId]?.source == "mimo",
+              let approvalId = (event.toolUseId ?? (event.rawJSON["tool_use_id"] as? String)),
+              !approvalId.isEmpty
+        else { return }
+        Task { @MainActor in
+            do {
+                try await MiMoDesktopApi.replyPermission(
+                    sessionId: sessionId,
+                    approvalId: approvalId,
+                    allow: allow
+                )
+            } catch {
+                // Already answered elsewhere (409) or desktop not up — the
+                // island card is already closed either way.
+            }
+        }
+    }
+
+    /// Queue an approval card for a pending desktop-api permission. The
+    /// continuation is held until the card is answered — same shape as a hook
+    /// bridge request, but the answer also goes to the desktop L1 API.
+    func showDesktopApiPermission(sessionId: String, approvalId: String, toolName: String) {
+        guard sessions[sessionId] != nil || sessions[sessionId] == nil else { return }
+        if sessions[sessionId] == nil {
+            sessions[sessionId] = SessionSnapshot()
+        }
+        sessions[sessionId]?.source = "mimo"
+        // Same shape as HookServer: suspend a Task on the continuation and
+        // hold it until the card is answered (approvePermission resumes it).
+        Task { @MainActor in
+            _ = await withCheckedContinuation { (continuation: CheckedContinuation<Data, Never>) in
+                let event = HookEvent(json: [
+                    "hook_event_name": "PermissionRequest",
+                    "session_id": sessionId,
+                    "_source": "mimo",
+                    "tool_name": toolName,
+                    "tool_use_id": approvalId,
+                ])!
+                let request = PermissionRequest(event: event, continuation: continuation, hookConnectionId: nil)
+                self.permissionQueue.append(request)
+                if self.surface == .collapsed || self.surface == .sessionList {
+                    withAnimation(NotchAnimation.open) {
+                        self.surface = .approvalCard(sessionId: sessionId)
+                    }
+                }
+                self.sessions[sessionId]?.status = .waitingApproval
+                self.refreshDerivedState()
+            }
+        }
+    }
+
     func approvePermission(always: Bool = false, expectedSessionId: String? = nil) {
         guard let index = permissionIndex(expecting: expectedSessionId) else {
             if let expectedSessionId {
@@ -2862,6 +2919,7 @@ final class AppState {
         let pending = permissionQueue.remove(at: index)
         let sessionId = pending.event.sessionId ?? "default"
         dismissedPermissionSessionIds.remove(sessionId)
+        replyDesktopApiPermission(sessionId: sessionId, event: pending.event, allow: true)
         let responseData = always
             ? alwaysAllowAnswer(for: pending, sessionId: sessionId)
             : Self.plainAllowAnswer
@@ -3146,6 +3204,7 @@ final class AppState {
         let pending = permissionQueue.remove(at: index)
         let sessionId = pending.event.sessionId ?? "default"
         dismissedPermissionSessionIds.remove(sessionId)
+        replyDesktopApiPermission(sessionId: sessionId, event: pending.event, allow: false)
         let response = #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny"}}}"#
         pending.continuation.resume(returning: Data(response.utf8))
         // Folded Task deny must not idle the whole parent chat card.
@@ -4167,6 +4226,17 @@ final class AppState {
                 handleAskUserQuestion(event, resolution: .displayOnly)
             } else {
                 handleEvent(event, notify: true)
+            }
+        }
+        mimoStoreFeed.onPendingPermission = { [weak self] sessionId, approvalId, tool in
+            Task { @MainActor in
+                guard let self else { return }
+                // One card per approval id — the feed may repeat it each poll.
+                let already = self.permissionQueue.contains {
+                    ($0.event.sessionId ?? "") == sessionId && $0.event.toolUseId == approvalId
+                }
+                guard !already else { return }
+                self.showDesktopApiPermission(sessionId: sessionId, approvalId: approvalId, toolName: tool)
             }
         }
         mimoStoreFeed.onWaiting = { [weak self] sessionId, status in
