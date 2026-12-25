@@ -383,16 +383,6 @@ final class AppState {
     var previewQuestionPayload: QuestionPayload?
     var surface: IslandSurface = .collapsed {
         didSet {
-            // Hold discovery for the width animation: findPids (every
-            // process's executable path) was the top frame during expand.
-            if surface != oldValue {
-                discovery.pauseScans()
-                panelTransitionHold?.cancel()
-                panelTransitionHold = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    self.discovery.resumeScans()
-                }
-            }
             // Any expansion counts as "seen" for the glance completion dot.
             if surface.isExpanded, glanceCompletionActive {
                 glanceDismissTask?.cancel()
@@ -496,8 +486,6 @@ final class AppState {
     /// panel, with a long failsafe so a missed dot never lingers forever.
     var glanceCompletionActive = false
     private var glanceDismissTask: Task<Void, Never>?
-    @ObservationIgnored
-    private var panelTransitionHold: Task<Void, Never>?
 
     var justCompletedSessionId: String? {
         if case .completionCard(let id) = surface { return id }

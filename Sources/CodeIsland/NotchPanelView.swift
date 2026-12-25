@@ -149,10 +149,6 @@ struct NotchPanelView: View {
     @State private var removalBannerHeight: CGFloat = 50
     /// Three-stage hover: collapsed → prehover (immediate ack) → expanded (after delay)
     @State private var hoverPhase: NotchHoverPhase = .collapsed
-    /// Expanded content mounts after the width spring settles — laying out
-    /// the session list on the same frames as the spring is the stutter.
-    @State private var expandedContentReady = false
-    @State private var expandedHold: Task<Void, Never>?
     /// Curtain animation for tool status toggle
     @State private var curtainOffset: CGFloat = 0
     @State private var curtainOpacity: Double = 1
@@ -400,20 +396,20 @@ struct NotchPanelView: View {
 
                 // Retain rows across list/collapsed transitions; request cards
                 // and the completion surface keep their existing lifecycle.
-                if showBar && (appState.surface == .collapsed || (appState.surface == .sessionList && expandedContentReady)) {
+                if showBar && (appState.surface == .collapsed || appState.surface == .sessionList) {
                     retainedSessionList
                         .frame(width: appState.surface == .sessionList ? expandedPanelWidth : nil)
                 }
 
                 // Embedded settings replaces the list while it is open.
-                if appState.surface == .settings && expandedContentReady {
+                if appState.surface == .settings {
                     NotchSettingsView(appState: appState)
                         // One width for the whole expand: the outer maxWidth
                         // animates the constraint, so text never reflows
                         // mid-flight (Claude Island's anti-jitter trick).
                         .frame(width: expandedPanelWidth)
                         .transition(.blurFade.combined(with: .scale(scale: 0.96, anchor: .top)))
-                } else if shouldShowExpanded && appState.surface != .sessionList && expandedContentReady {
+                } else if shouldShowExpanded && appState.surface != .sessionList {
                     Line()
                         .stroke(Palette.ink(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [4, 3]))
                         .frame(height: 0.5)
@@ -637,19 +633,6 @@ struct NotchPanelView: View {
                     hoverPhase = .collapsed
                 } else if newSurface.isExpanded && hoverPhase != .expanded {
                     hoverPhase = .expanded
-                }
-                // Hold expanded content until the width spring is done: the
-                // session list laid out on the same frames as the spring.
-                if newSurface.isExpanded {
-                    expandedContentReady = false
-                    expandedHold?.cancel()
-                    expandedHold = Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 280_000_000)
-                        expandedContentReady = true
-                    }
-                } else {
-                    expandedHold?.cancel()
-                    expandedContentReady = false
                 }
             }
             // Outside onHover on purpose: the hover region moves with the bar.
