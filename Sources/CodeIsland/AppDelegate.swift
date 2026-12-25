@@ -49,6 +49,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
         NSApp.applicationIconImage = AppDelegate.bundleAppIcon()
         StatusItemController.shared.startObserving()
+        // The placeholder WindowGroup materialises a blank window when the
+        // app is regular; close it once SwiftUI has had a beat to create it.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            for w in NSApp.windows where w.identifier?.rawValue.hasPrefix("placeholder") == true {
+                w.close()
+            }
+        }
         // Start HookServer BEFORE installing hooks into CLI configs.
         // If we write settings.json first, Claude Code picks up the new hooks
         // immediately but the socket isn't listening yet — PermissionRequest

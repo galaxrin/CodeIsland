@@ -262,10 +262,10 @@ enum OpenCodeDiscovery {
     static func mimoTokenUsage(
         dbPath: String = mimoDatabasePath(),
         sessionId: String
-    ) -> (input: Double, output: Double, cost: Double) {
+    ) -> (input: Double, output: Double, cost: Double, byModel: [String: Double]) {
         let storeId = sessionId.hasPrefix("mimo-") ? String(sessionId.dropFirst("mimo-".count)) : sessionId
-        guard !storeId.isEmpty else { return (0, 0, 0) }
-        let totals: (Double, Double, Double)? = SQLiteReader.withSQLiteDatabase(at: dbPath) { db in
+        guard !storeId.isEmpty else { return (0, 0, 0, [:]) }
+        let result: (Double, Double, Double, [String: Double])? = SQLiteReader.withSQLiteDatabase(at: dbPath) { db in
             guard let statement = SQLiteReader.prepareSQLiteStatement(
                 db: db,
                 sql: """
@@ -280,14 +280,35 @@ enum OpenCodeDiscovery {
             defer { sqlite3_finalize(statement) }
             SQLiteReader.bindSQLiteText(storeId, to: statement, index: 1)
             guard sqlite3_step(statement) == SQLITE_ROW else { return nil }
-            return (
+            let totals = (
                 sqlite3_column_double(statement, 0),
                 sqlite3_column_double(statement, 1),
                 sqlite3_column_double(statement, 2)
             )
+            // Per-model split: same window, grouped by modelID.
+            var byModel: [String: Double] = [:]
+            if let mStmt = SQLiteReader.prepareSQLiteStatement(
+                db: db,
+                sql: """
+                    SELECT COALESCE(json_extract(data, '$.modelID'), 'unknown') AS m,
+                           COALESCE(SUM(json_extract(data, '$.tokens.input')), 0)
+                    FROM message
+                    WHERE session_id = ?
+                      AND json_extract(data, '$.role') = 'assistant'
+                    GROUP BY m;
+                    """
+            ) {
+                defer { sqlite3_finalize(mStmt) }
+                SQLiteReader.bindSQLiteText(storeId, to: mStmt, index: 1)
+                while sqlite3_step(mStmt) == SQLITE_ROW {
+                    let name = SQLiteReader.sqliteColumnString(mStmt, index: 0) ?? "unknown"
+                    byModel[name] = sqlite3_column_double(mStmt, 1)
+                }
+            }
+            return (totals.0, totals.1, totals.2, byModel)
         }
-        guard let totals else { return (0, 0, 0) }
-        return (input: totals.0, output: totals.1, cost: totals.2)
+        guard let result else { return (0, 0, 0, [:]) }
+        return (input: result.0, output: result.1, cost: result.2, byModel: result.3)
     }
 
     private static func findActiveOpenCodeStoreSessions(

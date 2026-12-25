@@ -1731,7 +1731,8 @@ final class AppState {
         Task.detached(priority: .utility) {
             let totals = OpenCodeDiscovery.mimoTokenUsage(dbPath: dbPath, sessionId: storeId)
             let usage = MiMoUsage(
-                sessionId: cardKey, input: totals.input, output: totals.output, cost: totals.cost
+                sessionId: cardKey, input: totals.input, output: totals.output,
+                cost: totals.cost, byModel: totals.byModel
             )
             await MainActor.run { [weak self] in
                 self?.mimoUsage = usage.isEmpty ? nil : usage

@@ -12,6 +12,8 @@ public struct MiMoUsage: Equatable, Sendable {
     public let output: Double
     /// Cost in CNY (`$.cost` summed).
     public let cost: Double
+    /// Input tokens per `modelID` (the footer tooltip's split).
+    public let byModel: [String: Double]
     public let scannedAt: Date
 
     public init(
@@ -19,12 +21,14 @@ public struct MiMoUsage: Equatable, Sendable {
         input: Double,
         output: Double,
         cost: Double,
+        byModel: [String: Double] = [:],
         scannedAt: Date = Date()
     ) {
         self.sessionId = sessionId
         self.input = input
         self.output = output
         self.cost = cost
+        self.byModel = byModel
         self.scannedAt = scannedAt
     }
 
@@ -51,8 +55,16 @@ public struct MiMoUsage: Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    /// Tooltip body: the session id the totals are for, then the numbers.
+    /// Tooltip body: the session id the totals are for, then the numbers,
+    /// then the per-model input split when there is more than one.
     public func detailText(l10nInOut: String) -> String {
-        "MiMo · \(sessionId)\n" + numbersLine(l10nInOut: l10nInOut)
+        var lines = ["MiMo · \(sessionId)", numbersLine(l10nInOut: l10nInOut)]
+        let split = byModel.filter { $0.value > 0 }
+        if split.count > 1 {
+            let parts = split.sorted { $0.value > $1.value }
+                .map { "\($0.key) \(Self.tokens($0.value))" }
+            lines.append(parts.joined(separator: " · "))
+        }
+        return lines.joined(separator: "\n")
     }
 }
