@@ -398,11 +398,16 @@ struct NotchPanelView: View {
                 // and the completion surface keep their existing lifecycle.
                 if showBar && (appState.surface == .collapsed || appState.surface == .sessionList) {
                     retainedSessionList
+                        .frame(width: appState.surface == .sessionList ? expandedPanelWidth : nil)
                 }
 
                 // Embedded settings replaces the list while it is open.
                 if appState.surface == .settings {
                     NotchSettingsView(appState: appState)
+                        // One width for the whole expand: the outer maxWidth
+                        // animates the constraint, so text never reflows
+                        // mid-flight (Claude Island's anti-jitter trick).
+                        .frame(width: expandedPanelWidth)
                         .transition(.blurFade.combined(with: .scale(scale: 0.96, anchor: .top)))
                 } else if shouldShowExpanded && appState.surface != .sessionList {
                     Line()
@@ -490,10 +495,10 @@ struct NotchPanelView: View {
                 }
             }
             .recordsCompletionCardChrome(in: cardSpace)
-            // easeOut, not the panel's spring: a spring on width overshoots
-            // (damping 0.82) and the island visibly bounced on expand/collapse.
-            .frame(width: panelWidth)
-            .animation(.easeOut(duration: 0.22), value: panelWidth)
+            // maxWidth, not a forced frame width — Claude Island's approach.
+            // A hard .frame(width:) re-lays-out every view every animation
+            // frame; a maxWidth only constrains, so the island glides.
+            .frame(maxWidth: panelWidth, alignment: .center)
             .clipped()
             // Colours are read from the theme as views draw; a theme change
             // rebuilds the tree so every one of them reads the new palette.

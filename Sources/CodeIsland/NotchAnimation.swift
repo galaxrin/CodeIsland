@@ -1,13 +1,13 @@
 import SwiftUI
 
 enum NotchAnimation {
-    /// 展开面板：微弹，有少许回弹感
+    /// 展开面板：微弹，有少许回弹感（Claude Island 同款：0.82 阻尼、无 blend）
     static var open: Animation {
-        .spring(response: NotchAnimationMetrics.openResponse, dampingFraction: 0.82)
+        .spring(response: NotchAnimationMetrics.openResponse, dampingFraction: 0.82, blendDuration: 0)
     }
     /// 收起面板：临界阻尼，无过冲（防止 NotchPanelShape 底边露出刘海）
     static var close: Animation {
-        .spring(response: NotchAnimationMetrics.closeResponse, dampingFraction: 1.0)
+        .spring(response: NotchAnimationMetrics.closeResponse, dampingFraction: 1.0, blendDuration: 0)
     }
     /// 通知弹出：快速弹跳，用于 completion/approval 自动展开
     static let pop = Animation.spring(response: 0.3, dampingFraction: 0.65)
