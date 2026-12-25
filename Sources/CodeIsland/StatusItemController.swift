@@ -110,7 +110,7 @@ final class StatusItemController: NSObject {
 
     @objc private func openSettings() {
         Task { @MainActor in
-            SettingsWindowController.shared.show()
+            (NSApp.delegate as? AppDelegate)?.openEmbeddedSettings()
         }
     }
 

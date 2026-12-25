@@ -407,7 +407,7 @@ final class AppState {
             switch surface {
             case .approvalCard(let sid): cardRequestId = pendingPermission(forSession: sid)?.id
             case .questionCard(let sid): cardRequestId = pendingQuestion(forSession: sid)?.id
-            case .collapsed, .sessionList, .completionCard: cardRequestId = nil
+            case .collapsed, .sessionList, .completionCard, .settings: cardRequestId = nil
             }
         }
     }
@@ -3953,7 +3953,7 @@ final class AppState {
             // The user opened the session list, which shows this finished
             // turn as well: no card over it.
             break
-        case .collapsed, .completionCard:
+        case .collapsed, .completionCard, .settings:
             if sessions[sessionId] != nil, !tabVisible {
                 withAnimation(NotchAnimation.pop) { doShowCompletion(sessionId) }
             } else if case .completionCard = surface {

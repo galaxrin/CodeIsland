@@ -120,7 +120,6 @@ final class ESP32BridgeManager: NSObject {
 
     private static let log = Logger(subsystem: "com.codeisland", category: "esp32-bridge")
 
-    // Observable for SettingsView
     private(set) var status: ESP32BridgeStatus = .off
     private(set) var lastError: String?
     private(set) var connectedPeripheralName: String?

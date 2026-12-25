@@ -47,8 +47,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Restored sessions can already be working; acquire before discovery fills them in.
         KeepAwakeAssertionController.shared.configure(mode: SettingsManager.shared.keepAwakeMode)
         // Pre-set app icon so Dock/menu bar use the packaged bundle icon.
-        NSApp.applicationIconImage = SettingsWindowController.bundleAppIcon()
-        SettingsWindowController.shared.appState = appState
+        NSApp.applicationIconImage = AppDelegate.bundleAppIcon()
         StatusItemController.shared.startObserving()
         // Start HookServer BEFORE installing hooks into CLI configs.
         // If we write settings.json first, Claude Code picks up the new hooks
@@ -240,10 +239,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // Explicitly reopening the menu-bar app should expose its real settings,
-        // not ask SwiftUI to synthesize a placeholder Settings scene.
-        SettingsWindowController.shared.show()
+        // Reopening the menu-bar app opens the embedded settings.
+        openEmbeddedSettings()
         return false
+    }
+
+    /// Settings live in the island only — no floating window.
+    func openEmbeddedSettings() {
+        appState.surface = .settings
+    }
+
+    static func bundleAppIcon() -> NSImage {
+        let image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        image.size = NSSize(width: 256, height: 256)
+        return image
     }
 
     func applicationWillTerminate(_ notification: Notification) {

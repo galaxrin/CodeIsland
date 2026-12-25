@@ -381,6 +381,7 @@ struct NotchPanelView: View {
                     .onPreferenceChange(CompactRightWingWidthKey.self) { if $0 > 0 { rightWingWidth = $0 } }
                 } else if showIdleIndicator {
                     IdleIndicatorBar(
+                        appState: appState,
                         mascotSize: mascotSize,
                         compactWingWidth: compactWingWidth,
                         notchW: effectiveNotchW,
@@ -400,8 +401,11 @@ struct NotchPanelView: View {
                     retainedSessionList
                 }
 
-                // Request and completion cards are mounted when addressed.
-                if shouldShowExpanded && appState.surface != .sessionList {
+                // Embedded settings replaces the list while it is open.
+                if appState.surface == .settings {
+                    NotchSettingsView(appState: appState)
+                        .transition(.blurFade.combined(with: .scale(scale: 0.96, anchor: .top)))
+                } else if shouldShowExpanded && appState.surface != .sessionList {
                     Line()
                         .stroke(Palette.ink(0.15), style: StrokeStyle(lineWidth: 0.5, dash: [4, 3]))
                         .frame(height: 0.5)
@@ -481,7 +485,7 @@ struct NotchPanelView: View {
                     case .completionCard:
                         SessionListView(appState: appState, onlySessionId: appState.justCompletedSessionId)
                             .transition(.blurFade.combined(with: .move(edge: .top)))
-                    case .sessionList, .collapsed:
+                    case .sessionList, .collapsed, .settings:
                         EmptyView()
                     }
                 }
@@ -1280,7 +1284,7 @@ private struct ExpandedHeaderControls: View {
                 soundEnabled.toggle()
             }
             NotchIconButton(icon: "gearshape", tooltip: l10n["settings"]) {
-                SettingsWindowController.shared.show()
+                appState.surface = .settings
             }
             QuitConfirmButton(confirmation: quit)
         }
@@ -1414,6 +1418,7 @@ private struct SessionGroupingTabs: View {
 // MARK: - Idle Indicator Bar
 
 private struct IdleIndicatorBar: View {
+    let appState: AppState
     let mascotSize: CGFloat
     let compactWingWidth: CGFloat
     let notchW: CGFloat
@@ -1453,7 +1458,7 @@ private struct IdleIndicatorBar: View {
                             soundEnabled.toggle()
                         }
                         NotchIconButton(icon: "gearshape", tooltip: l10n["settings"]) {
-                            SettingsWindowController.shared.show()
+                            appState.surface = .settings
                         }
                         QuitConfirmButton(confirmation: quit)
                     }

@@ -241,7 +241,7 @@ final class UIGalleryHarness: XCTestCase {
         for appearance in appearances {
             for page in pages {
                 GallerySettings.reset()
-                let view = SettingsView(appState: nil, initialPage: page)
+                let view = NotchSettingsView(appState: nil)
                     .defaultAppStorage(GallerySettings.suite)
                 let image = try OffscreenRender.hosted(
                     view, size: size, appearance: appearance,

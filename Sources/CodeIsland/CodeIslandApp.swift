@@ -17,7 +17,7 @@ struct CodeIslandApp: App {
         .commands {
             CommandGroup(replacing: .appSettings) {
                 Button(l10n["settings_ellipsis"]) {
-                    SettingsWindowController.shared.show()
+                    appDelegate.openEmbeddedSettings()
                 }
                 .keyboardShortcut(",", modifiers: .command)
             }
