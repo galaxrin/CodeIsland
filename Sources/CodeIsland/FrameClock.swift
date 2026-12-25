@@ -32,9 +32,9 @@ struct FrameClock<Content: View>: View {
     }
 
     var body: some View {
-        let scrolling = visibility?.isScrolling ?? false
+        let slow = visibility?.isScrolling == true || visibility?.isTransitioning == true
         FrameClockFace(
-            beat: FrameTicker.shared.beat(every: scrolling ? max(interval, Self.scrollingInterval) : interval),
+            beat: FrameTicker.shared.beat(every: slow ? max(interval, Self.scrollingInterval) : interval),
             enabled: visibility?.isVisible ?? true,
             content: content
         )

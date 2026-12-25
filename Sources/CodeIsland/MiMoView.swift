@@ -184,7 +184,10 @@ struct MiMoView: View {
 
     // ━━━━━━ WORK ━━━━━━
     private var workScene: some View {
-        MascotTimeline(interval: 0.03) { t in
+        // 0.08 (≈12 fps): a bounce/blink reads fine slower, and each tick
+        // rebuilds every path in this canvas — at 20 fps that was the notch's
+        // frame budget while the panel was also scaling.
+        MascotTimeline(interval: 0.08) { t in
             workCanvas(t: t)
         }
     }
@@ -204,15 +207,18 @@ struct MiMoView: View {
             drawShadow(c, v: v, y: 16, width: 8 - abs(bounce) * 0.3,
                        opacity: max(0.1, 0.35 - abs(bounce) * 0.03))
 
-            // Keyboard
+            // Keyboard: one fill for the slab, one for all 12 keys (they never
+            // move), one for the lit key. Was 14 Path allocations per tick.
             c.fill(Path(v.r(0.5, 13, 15, 3)), with: .color(Self.kbBase))
+            var keys = Path()
             for row in 0..<2 {
                 let ky = 13.5 + CGFloat(row) * 1.2
                 for col in 0..<6 {
-                    c.fill(Path(v.r(1 + CGFloat(col) * 2.4, ky, 1.8, 0.7)), with: .color(Self.kbKey))
+                    keys.addPath(Path(v.r(1 + CGFloat(col) * 2.4, ky, 1.8, 0.7, dy: 0)))
                 }
             }
-            c.fill(Path(v.r(1 + CGFloat(keyPhase % 6) * 2.4, 13.5 + CGFloat(keyPhase / 3) * 1.2, 1.8, 0.7)),
+            c.fill(keys, with: .color(Self.kbKey))
+            c.fill(Path(v.r(1 + CGFloat(keyPhase % 6) * 2.4, 13.5 + CGFloat(keyPhase / 3) * 1.2, 1.8, 0.7, dy: 0)),
                    with: .color(Self.accentC.opacity(0.9)))
 
             drawTile(c, v: v, dy: bounce)
@@ -225,7 +231,7 @@ struct MiMoView: View {
         ZStack {
             MascotAlertGlow(color: Self.accentC, peak: 0.14, size: size)
 
-            MascotTimeline(interval: 0.03) { t in
+            MascotTimeline(interval: 0.08) { t in
                 alertCanvas(t: t)
             }
         }

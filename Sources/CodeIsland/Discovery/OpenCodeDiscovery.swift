@@ -55,13 +55,19 @@ enum OpenCodeDiscovery {
     /// Keyed `mimo-<id>`, the id the plugin reports, so a session found here
     /// and the plugin's events for it land on one card.
     static func findActiveMimoSessions(candidatePids: [pid_t]? = nil) -> [DiscoveredSession] {
-        var sessions = findActiveOpenCodeStoreSessions(
-            pids: AgentProcessFinder.findMimoPids(candidatePids: candidatePids),
-            dbPath: mimoDatabasePath(),
-            source: "mimo",
-            sessionIdPrefix: "mimo-",
-            rootSessionsOnly: true
-        )
+        var sessions: [DiscoveredSession] = []
+        // No `mimo` binary → no CLI process to match. Skip the whole-process
+        // path scan (hundreds of proc_pidpath calls every discovery tick);
+        // the desktop store backfill below still runs.
+        if ConfigInstaller.cliExists(source: "mimo") {
+            sessions = findActiveOpenCodeStoreSessions(
+                pids: AgentProcessFinder.findMimoPids(candidatePids: candidatePids),
+                dbPath: mimoDatabasePath(),
+                source: "mimo",
+                sessionIdPrefix: "mimo-",
+                rootSessionsOnly: true
+            )
+        }
         sessions.append(contentsOf: findDesktopMimoSessions())
         return sessions
     }

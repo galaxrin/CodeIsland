@@ -136,11 +136,13 @@ struct NotchPanelView: View {
     @AppStorage(SettingsKey.hoverExpandDelay) private var hoverExpandDelay = SettingsDefaults.hoverExpandDelay
     @AppStorage(SettingsKey.showProjectName) private var showProjectName = SettingsDefaults.showProjectName
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.panelContentVisibility) private var visibility
     /// The retained session list is built again in a new language.
     @ObservedObject private var l10n = L10n.shared
 
     /// Delayed hover: prevents accidental expansion when mouse passes through
     @State private var hoverTimer: Timer?
+    @State private var transitionHold: Task<Void, Never>?
     @State private var isHovered = false
     @State private var idleHovered = false
     /// The remove-idle banner's height while it is up, which the session list
@@ -620,6 +622,14 @@ struct NotchPanelView: View {
                     hoverPhase = .collapsed
                 } else if newSurface.isExpanded && hoverPhase != .expanded {
                     hoverPhase = .expanded
+                }
+                // Width animation lays the island out every frame; hold the
+                // mascot clocks to the slow rate until it settles.
+                visibility?.isTransitioning = true
+                transitionHold?.cancel()
+                transitionHold = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    visibility?.isTransitioning = false
                 }
             }
             // Outside onHover on purpose: the hover region moves with the bar.
@@ -3269,7 +3279,9 @@ private struct SessionListView: View, Equatable {
             : (0, 0)
         // While the remove-idle banner asks, the cards it would take are marked.
         let markedForRemoval = snapshot?.markedForRemoval ?? liveMarkedForRemoval
-        let content = VStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
+        // Lazy: a VStack built every card on expand — with 6+ sessions that
+        // layout pass was the frame drop while the panel was still scaling.
+        let content = LazyVStack(spacing: density == .compact ? CompactSessionRowMetrics.spacing : 6) {
             ForEach(groups, id: \.header) { group in
                 if !group.header.isEmpty {
                     HStack(spacing: 6) {

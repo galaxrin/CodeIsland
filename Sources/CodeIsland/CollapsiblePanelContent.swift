@@ -11,6 +11,11 @@ final class PanelContentVisibility {
     /// nearly always one running, every frame of which laid the panel out
     /// again while the list was trying to keep up with the pointer.
     var isScrolling = false
+    /// The panel is opening or closing. Same cost as scrolling: the width
+    /// animation lays the island out every frame, and a mascot clock firing
+    /// on top of that is a dropped frame. Clocks slow to the scrolling rate
+    /// until the transition settles.
+    var isTransitioning = false
     init(isVisible: Bool) { self.isVisible = isVisible }
 }
 
